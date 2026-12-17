@@ -1,0 +1,778 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated learner account metadata stored privately per user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "User theme preference, 3D depth toggle, multi-tune alarm settings, and 5-slot quick revision pin-board persisted across devices.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "theme": {
+          "type": "string",
+          "enum": [
+            "scenic-himalayan-sunrise",
+            "scenic-misty-forest",
+            "scenic-cyber-city",
+            "scenic-deep-space",
+            "scenic-rainy-window",
+            "scenic-stadium-floodlights",
+            "3d-tactile-glass",
+            "dark-focus",
+            "sunrise-energy",
+            "minimal-light",
+            "mission-2027",
+            "midnight-hustle",
+            "true-amoled",
+            "forest-library",
+            "paper-ink",
+            "stadium-night"
+          ]
+        },
+        "quickPins": {
+          "type": "array",
+          "description": "Up to 5 pinned vocab words or formulas for quick revision."
+        },
+        "alarmTune": {
+          "type": "string",
+          "enum": [
+            "morning-breeze",
+            "temple-bell",
+            "soft-piano",
+            "digital-pulse",
+            "victory-fanfare",
+            "loud-wakeup"
+          ]
+        },
+        "breakAlarmTune": {
+          "type": "string",
+          "enum": [
+            "morning-breeze",
+            "temple-bell",
+            "soft-piano",
+            "digital-pulse",
+            "victory-fanfare",
+            "loud-wakeup"
+          ]
+        },
+        "alarmVolume": {
+          "type": "integer"
+        },
+        "ambientSound": {
+          "type": "string",
+          "enum": [
+            "none",
+            "soft-rain",
+            "brown-noise",
+            "library-ambience",
+            "flowing-river",
+            "meditation-432hz"
+          ]
+        },
+        "ambientEnabled": {
+          "type": "boolean"
+        },
+        "enable3DDepth": {
+          "type": "boolean"
+        },
+        "keepScreenAwake": {
+          "type": "boolean"
+        },
+        "targetExamName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "targetExamDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "activeTimer": {
+          "type": "object",
+          "description": "Timestamp-backed active countdown timer state for lock-screen & cross-device accuracy."
+        },
+        "vaultSeeded": {
+          "type": "boolean"
+        },
+        "customEvents": {
+          "type": "array",
+          "description": "User custom exam dates and personal holidays (up to 100 entries)."
+        },
+        "vaultPin": {
+          "type": ["object", "null"],
+          "description": "Salted SHA-256 hash record for optional 4-digit Study Vault PIN protection."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "theme", "quickPins", "createdAt", "updatedAt"]
+    },
+    "DayTemplate": {
+      "title": "DayTemplate",
+      "description": "Default or date-specific customized daily study schedule (Lifetime 2020-2085+).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 10,
+          "pattern": "^(default|20[2-8][0-9]-[0-9]{2}-[0-9]{2})$"
+        },
+        "blocks": {
+          "type": "array",
+          "description": "Ordered list of up to 24 daily study blocks."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "dateKey", "blocks", "createdAt", "updatedAt"]
+    },
+    "DailyLog": {
+      "title": "DailyLog",
+      "description": "Date-specific completion progress, score, and study notes (Lifetime 2020-2085+).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^20[2-8][0-9]-[0-9]{2}-[0-9]{2}$"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "completedBlockIds": {
+          "type": "array",
+          "description": "Up to 30 completed block IDs for this date."
+        },
+        "totalBlocks": {
+          "type": "integer"
+        },
+        "completedCount": {
+          "type": "integer"
+        },
+        "completedMinutes": {
+          "type": "integer"
+        },
+        "totalScheduledMinutes": {
+          "type": "integer"
+        },
+        "scorePercent": {
+          "type": "integer"
+        },
+        "classMinutes": {
+          "type": "integer"
+        },
+        "catchUpMinutes": {
+          "type": "integer"
+        },
+        "distractionAlerts": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "date",
+        "notes",
+        "completedBlockIds",
+        "totalBlocks",
+        "completedCount",
+        "completedMinutes",
+        "totalScheduledMinutes",
+        "scorePercent",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MockTestLog": {
+      "title": "MockTestLog",
+      "description": "Mock test record for any date (Lifetime 2020-2085+).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^20[2-8][0-9]-[0-9]{2}-[0-9]{2}$"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "examName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "marksScored": {
+          "type": "number"
+        },
+        "totalMarks": {
+          "type": "number"
+        },
+        "percentage": {
+          "type": "number"
+        },
+        "timeTakenMinutes": {
+          "type": "integer"
+        },
+        "weakTopics": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "date",
+        "enabled",
+        "examName",
+        "marksScored",
+        "totalMarks",
+        "percentage",
+        "timeTakenMinutes",
+        "weakTopics",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "A course or academic subject tracked in the timetable.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "code": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "instructor": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "color": {
+          "type": "string",
+          "enum": ["cobalt", "emerald", "amber", "rose", "violet", "teal", "slate", "indigo"]
+        },
+        "weeklyTargetMinutes": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "code", "instructor", "color", "weeklyTargetMinutes", "createdAt", "updatedAt"]
+    },
+    "StudySession": {
+      "title": "StudySession",
+      "description": "A scheduled weekly study block or class session linked to a subject.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subjectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "dayOfWeek": {
+          "type": "integer"
+        },
+        "startMinutes": {
+          "type": "integer"
+        },
+        "durationMinutes": {
+          "type": "integer"
+        },
+        "sessionType": {
+          "type": "string",
+          "enum": ["Lecture", "Deep Study", "Lab", "Revision", "Exam Prep"]
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "completed": {
+          "type": "boolean"
+        },
+        "focusMinutesLogged": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "subjectId",
+        "title",
+        "dayOfWeek",
+        "startMinutes",
+        "durationMinutes",
+        "sessionType",
+        "location",
+        "notes",
+        "completed",
+        "focusMinutesLogged",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudyTask": {
+      "title": "StudyTask",
+      "description": "An assignment, reading, or exam deadline linked to a subject.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subjectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "dueDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["High", "Normal", "Low"]
+        },
+        "completed": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "subjectId", "title", "dueDate", "priority", "completed", "createdAt", "updatedAt"]
+    },
+    "VaultFolder": {
+      "title": "VaultFolder",
+      "description": "A teacher-wise or subject-wise Study Vault folder owned by a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "teacherName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "color": {
+          "type": "string",
+          "enum": ["cobalt", "emerald", "amber", "rose", "violet", "teal", "slate", "indigo"]
+        },
+        "isStarter": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "teacherName", "color", "isStarter", "createdAt", "updatedAt"]
+    },
+    "VaultFile": {
+      "title": "VaultFile",
+      "description": "Metadata for an uploaded PDF, class image, or online class video link inside a Study Vault folder.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "folderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "fileType": {
+          "type": "string",
+          "enum": ["pdf", "image", "video"]
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "sizeBytes": {
+          "type": "integer"
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "storagePath": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "storageMode": {
+          "type": "string",
+          "enum": ["firebase-storage", "indexeddb", "external-link"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "uploadDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "folderId",
+        "name",
+        "fileType",
+        "mimeType",
+        "sizeBytes",
+        "url",
+        "storagePath",
+        "storageMode",
+        "notes",
+        "uploadDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AppDownloadStats": {
+      "title": "AppDownloadStats",
+      "description": "Public download counter and administrator-managed Android APK release metadata.",
+      "type": "object",
+      "properties": {
+        "totalDownloads": {
+          "type": "integer"
+        },
+        "apkUrl": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "screenshots": {
+          "type": "array",
+          "description": "Up to 4 showcase screenshot cards with id, title, caption, and imageUrl."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["totalDownloads", "apkUrl", "version", "screenshots", "updatedAt"]
+    },
+    "AppReleaseConfig": {
+      "title": "AppReleaseConfig",
+      "description": "Public release metadata containing the official Android APK URL and version.",
+      "type": "object",
+      "properties": {
+        "apkUrl": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["apkUrl", "version", "updatedAt"]
+    },
+    "SyllabusTopic": {
+      "title": "SyllabusTopic",
+      "description": "Paid batch chapter completion and 3-7-21 spaced revision progress per user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subject": {
+          "type": "string",
+          "enum": ["maths", "reasoning", "english"]
+        },
+        "teacherName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "orderIndex": {
+          "type": "integer"
+        },
+        "isCustom": {
+          "type": "boolean"
+        },
+        "classCompleted": {
+          "type": "boolean"
+        },
+        "classNotes": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "revisionCount": {
+          "type": "integer"
+        },
+        "lastRevisedDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "completedDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "subject",
+        "teacherName",
+        "title",
+        "orderIndex",
+        "isCustom",
+        "classCompleted",
+        "classNotes",
+        "revisionCount",
+        "lastRevisedDate",
+        "completedDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/appStats/{statId}": {
+      "schema": { "$ref": "#/entities/AppDownloadStats" },
+      "description": "Live public APK download count and APK release link/screenshots."
+    },
+    "/appConfig/{docId}": {
+      "schema": { "$ref": "#/entities/AppReleaseConfig" },
+      "description": "Official release configuration document (appConfig/release.apkUrl)."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private learner profile keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/vaultFolders/{folderId}": {
+      "schema": { "$ref": "#/entities/VaultFolder" },
+      "description": "Teacher-wise Study Vault folders owned by the learner."
+    },
+    "/users/{userId}/vaultFiles/{fileId}": {
+      "schema": { "$ref": "#/entities/VaultFile" },
+      "description": "Study Vault PDF notes, images, and online video link metadata."
+    },
+    "/users/{userId}/syllabusProgress/{topicId}": {
+      "schema": { "$ref": "#/entities/SyllabusTopic" },
+      "description": "Paid batch syllabus completion and revision counter progress per user."
+    },
+    "/userSettings/{userId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Active theme (8 options) and quick revision pin-board keyed by Firebase Auth UID."
+    },
+    "/dayTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/DayTemplate" },
+      "description": "Default and custom date-wise daily study schedules."
+    },
+    "/dailyLogs/{logId}": {
+      "schema": { "$ref": "#/entities/DailyLog" },
+      "description": "Daily completion progress, scores, and date-specific study notes."
+    },
+    "/mockTests/{mockId}": {
+      "schema": { "$ref": "#/entities/MockTestLog" },
+      "description": "Any-day mock test logs and scores."
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "User-owned academic subjects and courses."
+    },
+    "/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/StudySession" },
+      "description": "User-owned weekly study timetable blocks linked to a subject."
+    },
+    "/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/StudyTask" },
+      "description": "User-owned assignments and exam deadlines linked to a subject."
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Cadence Study Timetable",
+  "description": "Structured weekly study timetable, course planner, focus timer, and assignment tracker.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

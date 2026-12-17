@@ -1,0 +1,920 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(ownerId) {
+      return isSignedIn() && request.auth.uid == ownerId;
+    }
+
+    function isAdminPublisher() {
+      return isVerified() && request.auth.token.email == 'niteshmavai595@gmail.com';
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 160
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTheme(theme) {
+      return theme in [
+        'scenic-himalayan-sunrise',
+        'scenic-misty-forest',
+        'scenic-cyber-city',
+        'scenic-deep-space',
+        'scenic-rainy-window',
+        'scenic-stadium-floodlights',
+        'dark-focus',
+        'sunrise-energy',
+        'minimal-light',
+        'mission-2027',
+        'midnight-hustle',
+        'true-amoled',
+        'forest-library',
+        'paper-ink',
+        'stadium-night',
+        '3d-tactile-glass'
+      ];
+    }
+
+    function isValidAlarmTune(tune) {
+      return tune in [
+        'morning-breeze',
+        'temple-bell',
+        'soft-piano',
+        'digital-pulse',
+        'victory-fanfare',
+        'loud-wakeup'
+      ];
+    }
+
+    function isValidAmbientSound(sound) {
+      return sound in [
+        'none',
+        'soft-rain',
+        'brown-noise',
+        'library-ambience',
+        'flowing-river',
+        'meditation-432hz'
+      ];
+    }
+
+    function isValidActiveTimer(t) {
+      return t is map
+        && t.keys().hasAll([
+          'activeBlockId', 'dateIso', 'timerTotalSeconds', 'timerSecondsLeft',
+          'timerEndTime', 'timerRunning', 'breakActive', 'breakSecondsLeft', 'breakEndTime'
+        ])
+        && t.keys().hasOnly([
+          'activeBlockId', 'dateIso', 'timerTotalSeconds', 'timerSecondsLeft',
+          'timerEndTime', 'timerRunning', 'breakActive', 'breakSecondsLeft', 'breakEndTime'
+        ])
+        && (t.activeBlockId == null || (t.activeBlockId is string && t.activeBlockId.size() <= 64))
+        && t.dateIso is string
+        && t.dateIso.size() == 10
+        && t.dateIso.matches('^20[2-8][0-9]-[0-9]{2}-[0-9]{2}$')
+        && t.timerTotalSeconds is int
+        && t.timerTotalSeconds >= 0
+        && t.timerTotalSeconds <= 86400
+        && t.timerSecondsLeft is int
+        && t.timerSecondsLeft >= 0
+        && t.timerSecondsLeft <= 86400
+        && (t.timerEndTime == null || (t.timerEndTime is int && t.timerEndTime >= 0))
+        && t.timerRunning is bool
+        && t.breakActive is bool
+        && t.breakSecondsLeft is int
+        && t.breakSecondsLeft >= 0
+        && t.breakSecondsLeft <= 86400
+        && (t.breakEndTime == null || (t.breakEndTime is int && t.breakEndTime >= 0));
+    }
+
+    function isValidVaultPin(pin) {
+      return pin == null || (
+        pin is map
+        && pin.keys().hasAll(['saltHex', 'hashHex', 'updatedAt'])
+        && pin.keys().hasOnly(['saltHex', 'hashHex', 'updatedAt'])
+        && pin.saltHex is string
+        && pin.saltHex.size() >= 16
+        && pin.saltHex.size() <= 128
+        && pin.hashHex is string
+        && pin.hashHex.size() == 64
+        && pin.updatedAt is string
+        && pin.updatedAt.size() <= 64
+      );
+    }
+
+    function isValidCustomEvents(events) {
+      return events is list
+        && events.size() <= 100
+        && (
+          events.size() == 0 || (
+            events[0] is map
+            && events[0].keys().hasAll(['id', 'date', 'title', 'type'])
+            && events[0].keys().hasOnly(['id', 'date', 'title', 'type'])
+            && events[0].id is string
+            && events[0].id.size() >= 1
+            && events[0].id.size() <= 64
+            && events[0].date is string
+            && events[0].date.matches('^20[2-8][0-9]-[0-9]{2}-[0-9]{2}$')
+            && events[0].title is string
+            && events[0].title.size() >= 1
+            && events[0].title.size() <= 100
+            && events[0].type in ['exam', 'holiday']
+          )
+        );
+    }
+
+    function isValidUserSettings(data, userId) {
+      return data.keys().hasAll(['uid', 'theme', 'quickPins', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'theme', 'quickPins', 'alarmTune', 'breakAlarmTune',
+          'alarmVolume', 'ambientSound', 'ambientEnabled', 'enable3DDepth',
+          'keepScreenAwake', 'targetExamName', 'targetExamDate', 'activeTimer',
+          'vaultSeeded', 'customEvents', 'vaultPin', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.theme is string
+        && isValidTheme(data.theme)
+        && data.quickPins is list
+        && data.quickPins.size() <= 5
+        && (data.quickPins.size() == 0 || (data.quickPins[0] is string && data.quickPins[0].size() <= 120))
+        && (!('alarmTune' in data) || (data.alarmTune is string && isValidAlarmTune(data.alarmTune)))
+        && (!('breakAlarmTune' in data) || (data.breakAlarmTune is string && isValidAlarmTune(data.breakAlarmTune)))
+        && (!('alarmVolume' in data) || (data.alarmVolume is int && data.alarmVolume >= 0 && data.alarmVolume <= 100))
+        && (!('ambientSound' in data) || (data.ambientSound is string && isValidAmbientSound(data.ambientSound)))
+        && (!('ambientEnabled' in data) || data.ambientEnabled is bool)
+        && (!('enable3DDepth' in data) || data.enable3DDepth is bool)
+        && (!('keepScreenAwake' in data) || data.keepScreenAwake is bool)
+        && (!('targetExamName' in data) || (data.targetExamName is string && data.targetExamName.size() <= 80))
+        && (!('targetExamDate' in data) || (data.targetExamDate is string && (data.targetExamDate == '' || data.targetExamDate.matches('^20[2-8][0-9]-[0-9]{2}-[0-9]{2}$'))))
+        && (!('activeTimer' in data) || isValidActiveTimer(data.activeTimer))
+        && (!('vaultSeeded' in data) || data.vaultSeeded is bool)
+        && (!('customEvents' in data) || isValidCustomEvents(data.customEvents))
+        && (!('vaultPin' in data) || isValidVaultPin(data.vaultPin))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDayTemplate(data) {
+      return data.keys().hasAll(['ownerId', 'dateKey', 'blocks', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'dateKey', 'blocks', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.dateKey is string
+        && data.dateKey.size() >= 7
+        && data.dateKey.size() <= 10
+        && data.dateKey.matches('^(default|20[2-8][0-9]-[0-9]{2}-[0-9]{2})$')
+        && data.blocks is list
+        && data.blocks.size() <= 24
+        && (
+          data.blocks.size() == 0 || (
+            data.blocks[0] is map
+            && data.blocks[0].keys().hasAll(['id', 'subjectName', 'startMinutes', 'endMinutes', 'timerMinutes', 'color'])
+            && data.blocks[0].keys().hasOnly(['id', 'subjectName', 'startMinutes', 'endMinutes', 'timerMinutes', 'color', 'note'])
+            && data.blocks[0].id is string
+            && data.blocks[0].id.size() <= 64
+            && data.blocks[0].subjectName is string
+            && data.blocks[0].subjectName.size() >= 1
+            && data.blocks[0].subjectName.size() <= 100
+            && data.blocks[0].startMinutes is int
+            && data.blocks[0].startMinutes >= 0
+            && data.blocks[0].startMinutes <= 1440
+            && data.blocks[0].endMinutes is int
+            && data.blocks[0].endMinutes >= 0
+            && data.blocks[0].endMinutes <= 1440
+            && data.blocks[0].timerMinutes is int
+            && data.blocks[0].timerMinutes >= 1
+            && data.blocks[0].timerMinutes <= 720
+          )
+        )
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDailyLog(data) {
+      return data.keys().hasAll([
+          'ownerId', 'date', 'notes', 'completedBlockIds',
+          'totalBlocks', 'completedCount', 'completedMinutes',
+          'totalScheduledMinutes', 'scorePercent', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'date', 'notes', 'completedBlockIds',
+          'totalBlocks', 'completedCount', 'completedMinutes',
+          'totalScheduledMinutes', 'scorePercent', 'classMinutes',
+          'catchUpMinutes', 'distractionAlerts', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.date is string
+        && data.date.size() == 10
+        && data.date.matches('^20[2-8][0-9]-[0-9]{2}-[0-9]{2}$')
+        && data.notes is string
+        && data.notes.size() <= 2000
+        && data.completedBlockIds is list
+        && data.completedBlockIds.size() <= 30
+        && (data.completedBlockIds.size() == 0 || (data.completedBlockIds[0] is string && data.completedBlockIds[0].size() <= 64))
+        && data.totalBlocks is int
+        && data.totalBlocks >= 0
+        && data.totalBlocks <= 30
+        && data.completedCount is int
+        && data.completedCount >= 0
+        && data.completedCount <= 30
+        && data.completedMinutes is int
+        && data.completedMinutes >= 0
+        && data.completedMinutes <= 1440
+        && data.totalScheduledMinutes is int
+        && data.totalScheduledMinutes >= 0
+        && data.totalScheduledMinutes <= 1440
+        && data.scorePercent is int
+        && data.scorePercent >= 0
+        && data.scorePercent <= 100
+        && (!('classMinutes' in data) || (data.classMinutes is int && data.classMinutes >= 0 && data.classMinutes <= 1440))
+        && (!('catchUpMinutes' in data) || (data.catchUpMinutes is int && data.catchUpMinutes >= 0 && data.catchUpMinutes <= 1440))
+        && (!('distractionAlerts' in data) || (data.distractionAlerts is int && data.distractionAlerts >= 0 && data.distractionAlerts <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMockTestLog(data) {
+      return data.keys().hasAll([
+          'ownerId', 'date', 'enabled', 'examName', 'marksScored',
+          'totalMarks', 'percentage', 'timeTakenMinutes', 'weakTopics',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'date', 'enabled', 'examName', 'marksScored',
+          'totalMarks', 'percentage', 'timeTakenMinutes', 'weakTopics',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.date is string
+        && data.date.size() == 10
+        && data.date.matches('^20[2-8][0-9]-[0-9]{2}-[0-9]{2}$')
+        && data.enabled is bool
+        && data.examName is string
+        && data.examName.size() <= 100
+        && data.marksScored is number
+        && data.marksScored >= 0
+        && data.marksScored <= 10000
+        && data.totalMarks is number
+        && data.totalMarks >= 1
+        && data.totalMarks <= 10000
+        && data.percentage is number
+        && data.percentage >= 0
+        && data.percentage <= 100
+        && data.timeTakenMinutes is int
+        && data.timeTakenMinutes >= 0
+        && data.timeTakenMinutes <= 600
+        && data.weakTopics is string
+        && data.weakTopics.size() <= 600
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubjectColor(color) {
+      return color in ['cobalt', 'emerald', 'amber', 'rose', 'violet', 'teal', 'slate', 'indigo'];
+    }
+
+    function isValidSubject(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'code', 'instructor', 'color', 'weeklyTargetMinutes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'code', 'instructor', 'color', 'weeklyTargetMinutes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && data.code is string
+        && data.code.size() <= 24
+        && data.instructor is string
+        && data.instructor.size() <= 80
+        && data.color is string
+        && isValidSubjectColor(data.color)
+        && data.weeklyTargetMinutes is int
+        && data.weeklyTargetMinutes >= 0
+        && data.weeklyTargetMinutes <= 3600
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSessionType(t) {
+      return t in ['Lecture', 'Deep Study', 'Lab', 'Revision', 'Exam Prep'];
+    }
+
+    function isValidStudySession(data) {
+      return data.keys().hasAll([
+          'ownerId', 'subjectId', 'title', 'dayOfWeek', 'startMinutes',
+          'durationMinutes', 'sessionType', 'location', 'notes',
+          'completed', 'focusMinutesLogged', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'subjectId', 'title', 'dayOfWeek', 'startMinutes',
+          'durationMinutes', 'sessionType', 'location', 'notes',
+          'completed', 'focusMinutesLogged', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.subjectId is string
+        && isValidId(data.subjectId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.dayOfWeek is int
+        && data.dayOfWeek >= 0
+        && data.dayOfWeek <= 6
+        && data.startMinutes is int
+        && data.startMinutes >= 300
+        && data.startMinutes <= 1380
+        && data.durationMinutes is int
+        && data.durationMinutes >= 15
+        && data.durationMinutes <= 480
+        && data.sessionType is string
+        && isValidSessionType(data.sessionType)
+        && data.location is string
+        && data.location.size() <= 80
+        && data.notes is string
+        && data.notes.size() <= 400
+        && data.completed is bool
+        && data.focusMinutesLogged is int
+        && data.focusMinutesLogged >= 0
+        && data.focusMinutesLogged <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPriority(p) {
+      return p in ['High', 'Normal', 'Low'];
+    }
+
+    function isValidStudyTask(data) {
+      return data.keys().hasAll(['ownerId', 'subjectId', 'title', 'dueDate', 'priority', 'completed', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'subjectId', 'title', 'dueDate', 'priority', 'completed', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.subjectId is string
+        && isValidId(data.subjectId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 140
+        && data.dueDate is string
+        && data.dueDate.size() == 10
+        && data.dueDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.priority is string
+        && isValidPriority(data.priority)
+        && data.completed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function subjectOwnedByCallerAfter(subjectId) {
+      return existsAfter(/databases/$(database)/documents/subjects/$(subjectId))
+        && getAfter(/databases/$(database)/documents/subjects/$(subjectId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidVaultFileType(ft) {
+      return ft in ['pdf', 'image', 'video'];
+    }
+
+    function isValidStorageMode(m) {
+      return m in ['firebase-storage', 'indexeddb', 'external-link'];
+    }
+
+    function isValidVaultFolder(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'teacherName', 'color', 'isStarter', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'teacherName', 'color', 'isStarter', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && data.teacherName is string
+        && data.teacherName.size() <= 100
+        && data.color is string
+        && isValidSubjectColor(data.color)
+        && data.isStarter is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVaultFile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'folderId', 'name', 'fileType', 'mimeType',
+          'sizeBytes', 'url', 'storagePath', 'storageMode', 'notes',
+          'uploadDate', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'folderId', 'name', 'fileType', 'mimeType',
+          'sizeBytes', 'url', 'storagePath', 'storageMode', 'notes',
+          'uploadDate', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.folderId is string
+        && isValidId(data.folderId)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 160
+        && data.fileType is string
+        && isValidVaultFileType(data.fileType)
+        && data.mimeType is string
+        && data.mimeType.size() >= 1
+        && data.mimeType.size() <= 100
+        && data.sizeBytes is int
+        && data.sizeBytes >= 0
+        && data.sizeBytes <= 5368709120
+        && data.url is string
+        && data.url.size() <= 1200
+        && data.storagePath is string
+        && data.storagePath.size() <= 400
+        && data.storageMode is string
+        && isValidStorageMode(data.storageMode)
+        && data.notes is string
+        && data.notes.size() <= 600
+        && data.uploadDate is string
+        && data.uploadDate.size() == 10
+        && data.uploadDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function userExistsAfter(userId) {
+      return existsAfter(/databases/$(database)/documents/users/$(userId))
+        && getAfter(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+    }
+
+    function vaultFolderOwnedAfter(userId, folderId) {
+      return existsAfter(/databases/$(database)/documents/users/$(userId)/vaultFolders/$(folderId))
+        && getAfter(/databases/$(database)/documents/users/$(userId)/vaultFolders/$(folderId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidAppStatsDownloads(data) {
+      return data.keys().hasAll(['totalDownloads', 'apkUrl', 'version', 'screenshots', 'updatedAt'])
+        && data.keys().hasOnly(['totalDownloads', 'apkUrl', 'version', 'screenshots', 'updatedAt'])
+        && data.totalDownloads is int
+        && data.totalDownloads >= 0
+        && data.totalDownloads <= 100000000
+        && data.apkUrl is string
+        && data.apkUrl.size() <= 1200
+        && (data.apkUrl == '' || data.apkUrl.matches('^https?://.*$'))
+        && data.version is string
+        && data.version.size() >= 1
+        && data.version.size() <= 32
+        && data.screenshots is list
+        && data.screenshots.size() <= 4
+        && (
+          data.screenshots.size() == 0 || (
+            data.screenshots[0] is map
+            && data.screenshots[0].keys().hasAll(['id', 'title', 'imageUrl'])
+            && data.screenshots[0].keys().hasOnly(['id', 'title', 'caption', 'imageUrl'])
+            && data.screenshots[0].id is string
+            && data.screenshots[0].id.size() >= 1
+            && data.screenshots[0].id.size() <= 40
+            && data.screenshots[0].title is string
+            && data.screenshots[0].title.size() <= 100
+            && (!('caption' in data.screenshots[0]) || (data.screenshots[0].caption is string && data.screenshots[0].caption.size() <= 200))
+            && data.screenshots[0].imageUrl is string
+            && data.screenshots[0].imageUrl.size() <= 1200
+            && (data.screenshots[0].imageUrl == '' || data.screenshots[0].imageUrl.matches('^https?://.*$'))
+          )
+        )
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppReleaseConfig(data) {
+      return data.keys().hasAll(['apkUrl', 'version', 'updatedAt'])
+        && data.keys().hasOnly(['apkUrl', 'version', 'updatedAt'])
+        && data.apkUrl is string
+        && data.apkUrl.size() <= 1200
+        && (data.apkUrl == '' || data.apkUrl.matches('^https?://.*$'))
+        && data.version is string
+        && data.version.size() >= 1
+        && data.version.size() <= 32
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSyllabusSubject(s) {
+      return s in ['maths', 'reasoning', 'english'];
+    }
+
+    function isValidSyllabusTopic(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'subject', 'teacherName', 'title', 'orderIndex',
+          'isCustom', 'classCompleted', 'classNotes', 'revisionCount',
+          'lastRevisedDate', 'completedDate', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'subject', 'teacherName', 'title', 'orderIndex',
+          'isCustom', 'classCompleted', 'classNotes', 'revisionCount',
+          'lastRevisedDate', 'completedDate', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.subject is string
+        && isValidSyllabusSubject(data.subject)
+        && data.teacherName is string
+        && data.teacherName.size() <= 100
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 140
+        && data.orderIndex is int
+        && data.orderIndex >= 0
+        && data.orderIndex <= 500
+        && data.isCustom is bool
+        && data.classCompleted is bool
+        && data.classNotes is string
+        && data.classNotes.size() <= 200
+        && data.revisionCount is int
+        && data.revisionCount >= 0
+        && data.revisionCount <= 999
+        && data.lastRevisedDate is string
+        && (data.lastRevisedDate == '' || data.lastRevisedDate.matches('^20[2-8][0-9]-[0-9]{2}-[0-9]{2}$'))
+        && data.completedDate is string
+        && (data.completedDate == '' || data.completedDate.matches('^20[2-8][0-9]-[0-9]{2}-[0-9]{2}$'))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /appConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'release';
+      allow list: if false;
+      allow create, update: if isValidId(configId)
+        && configId == 'release'
+        && isAdminPublisher()
+        && isValidAppReleaseConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /appStats/{statId} {
+      allow get: if isValidId(statId) && statId == 'downloads';
+      allow list: if false;
+      allow create: if isValidId(statId)
+        && statId == 'downloads'
+        && isValidAppStatsDownloads(incoming())
+        && (
+          incoming().totalDownloads == 1 ||
+          (isAdminPublisher() && incoming().totalDownloads >= 0)
+        )
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(statId)
+        && statId == 'downloads'
+        && isValidAppStatsDownloads(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['totalDownloads', 'updatedAt'])
+            && incoming().totalDownloads == existing().totalDownloads + 1
+          ) ||
+          (
+            isAdminPublisher()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['apkUrl', 'version', 'screenshots', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt']);
+      allow delete: if false;
+
+      match /vaultFolders/{folderId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(folderId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow list: if isSignedIn() && isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(folderId)
+          && isOwner(userId)
+          && isValidVaultFolder(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userExistsAfter(userId);
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(folderId)
+          && isOwner(userId)
+          && isValidVaultFolder(incoming(), userId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().isStarter == existing().isStarter
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'teacherName', 'color', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(userId) && isValidId(folderId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /vaultFiles/{fileId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(fileId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow list: if isSignedIn() && isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(fileId)
+          && isOwner(userId)
+          && isValidVaultFile(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && vaultFolderOwnedAfter(userId, incoming().folderId);
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(fileId)
+          && isOwner(userId)
+          && isValidVaultFile(incoming(), userId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['folderId', 'name', 'notes', 'url', 'updatedAt'])
+          && vaultFolderOwnedAfter(userId, incoming().folderId);
+        allow delete: if isVerified() && isValidId(userId) && isValidId(fileId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /syllabusProgress/{topicId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(topicId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow list: if isSignedIn() && isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(topicId)
+          && isOwner(userId)
+          && isValidSyllabusTopic(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userExistsAfter(userId);
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(topicId)
+          && isOwner(userId)
+          && isValidSyllabusTopic(incoming(), userId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'classCompleted', 'classNotes', 'revisionCount',
+            'lastRevisedDate', 'completedDate', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(userId) && isValidId(topicId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+      }
+    }
+
+    match /userSettings/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserSettings(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserSettings(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'theme', 'quickPins', 'alarmTune', 'breakAlarmTune',
+          'alarmVolume', 'ambientSound', 'ambientEnabled',
+          'enable3DDepth', 'keepScreenAwake', 'targetExamName',
+          'targetExamDate', 'activeTimer', 'vaultSeeded',
+          'customEvents', 'vaultPin', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /dayTemplates/{templateId} {
+      allow get: if isSignedIn() && isValidId(templateId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(templateId)
+        && isValidDayTemplate(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(templateId)
+        && isValidDayTemplate(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().dateKey == existing().dateKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['blocks', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(templateId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /dailyLogs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(logId)
+        && isValidDailyLog(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(logId)
+        && isValidDailyLog(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().date == existing().date
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['classMinutes', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['distractionAlerts', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'completedBlockIds', 'totalBlocks', 'completedCount',
+            'completedMinutes', 'totalScheduledMinutes', 'scorePercent', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'completedBlockIds', 'totalBlocks', 'completedCount',
+            'completedMinutes', 'totalScheduledMinutes', 'scorePercent',
+            'catchUpMinutes', 'notes', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'notes', 'completedBlockIds', 'totalBlocks', 'completedCount',
+            'completedMinutes', 'totalScheduledMinutes', 'scorePercent', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'notes', 'completedBlockIds', 'totalBlocks', 'completedCount',
+            'completedMinutes', 'totalScheduledMinutes', 'scorePercent',
+            'classMinutes', 'catchUpMinutes', 'distractionAlerts', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerified() && isValidId(logId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /mockTests/{mockId} {
+      allow get: if isSignedIn() && isValidId(mockId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(mockId)
+        && isValidMockTestLog(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(mockId)
+        && isValidMockTestLog(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().date == existing().date
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'enabled', 'examName', 'marksScored', 'totalMarks',
+          'percentage', 'timeTakenMinutes', 'weakTopics', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(mockId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /subjects/{subjectId} {
+      allow get: if isSignedIn() && isValidId(subjectId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(subjectId)
+        && isValidSubject(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(subjectId)
+        && isValidSubject(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'instructor', 'color', 'weeklyTargetMinutes', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(subjectId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /sessions/{sessionId} {
+      allow get: if isSignedIn() && isValidId(sessionId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(sessionId)
+        && isValidStudySession(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && subjectOwnedByCallerAfter(incoming().subjectId);
+      allow update: if isVerified()
+        && isValidId(sessionId)
+        && isValidStudySession(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'updatedAt']) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['focusMinutesLogged', 'updatedAt'])
+            && incoming().focusMinutesLogged >= existing().focusMinutesLogged
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'subjectId', 'title', 'dayOfWeek', 'startMinutes', 'durationMinutes',
+              'sessionType', 'location', 'notes', 'completed', 'updatedAt'
+            ])
+            && subjectOwnedByCallerAfter(incoming().subjectId)
+          )
+        );
+      allow delete: if isVerified() && isValidId(sessionId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /tasks/{taskId} {
+      allow get: if isSignedIn() && isValidId(taskId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(taskId)
+        && isValidStudyTask(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && subjectOwnedByCallerAfter(incoming().subjectId);
+      allow update: if isVerified()
+        && isValidId(taskId)
+        && isValidStudyTask(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'updatedAt']) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'subjectId', 'title', 'dueDate', 'priority', 'completed', 'updatedAt'
+            ])
+            && subjectOwnedByCallerAfter(incoming().subjectId)
+          )
+        );
+      allow delete: if isVerified() && isValidId(taskId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}
