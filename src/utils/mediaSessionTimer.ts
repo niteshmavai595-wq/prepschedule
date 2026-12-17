@@ -112,12 +112,12 @@ export function syncTimerMediaSession(params: {
         album: isBreak ? 'Recharge Break' : 'Study Session',
         artwork: [
           {
-            src: '/assets/aistudio/watch_image_3c441d64.jpeg',
+            src: `${import.meta.env.BASE_URL}assets/aistudio/watch_image_3c441d64.jpeg`,
             sizes: '512x512',
             type: 'image/jpeg',
           },
           {
-            src: '/pwa-192x192.png',
+            src: `${import.meta.env.BASE_URL}pwa-192x192.png`,
             sizes: '192x192',
             type: 'image/png',
           },
@@ -207,8 +207,8 @@ async function dispatchTaggedNotification(
           body,
           tag,
           silent,
-          icon: '/assets/aistudio/watch_image_3c441d64.jpeg',
-          badge: '/pwa-192x192.png',
+          icon: `${import.meta.env.BASE_URL}assets/aistudio/watch_image_3c441d64.jpeg`,
+          badge: `${import.meta.env.BASE_URL}pwa-192x192.png`,
           requireInteraction: false,
         });
         return;
@@ -218,7 +218,7 @@ async function dispatchTaggedNotification(
       body,
       tag,
       silent,
-      icon: '/assets/aistudio/watch_image_3c441d64.jpeg',
+      icon: `${import.meta.env.BASE_URL}assets/aistudio/watch_image_3c441d64.jpeg`,
     });
   } catch {
     // Ignore environments where window Notification constructor is restricted (e.g. Android without SW)

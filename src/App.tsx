@@ -91,9 +91,10 @@ import {
   MAX_DATE_ISO,
   MIN_DATE_ISO,
   addDaysIso,
+  evaluateSlotTimeWindow,
   formatCountdownHMS,
-  formatFutureSlotBlockedMessage,
   formatTime12h,
+  getSlotStartGuard,
   getTodayClampedIso,
   isFutureDateIso,
 } from './utils/calendar2026_2027';
@@ -243,6 +244,38 @@ function hydrateTimerSnapshotFromParsed(
     };
   }
 
+  const schedStart =
+    typeof parsed.scheduledStartMinutes === 'number'
+      ? Math.max(0, Math.min(1440, Math.round(parsed.scheduledStartMinutes)))
+      : null;
+  const schedEnd =
+    typeof parsed.scheduledEndMinutes === 'number'
+      ? Math.max(0, Math.min(1440, Math.round(parsed.scheduledEndMinutes)))
+      : null;
+
+  const slotWindow =
+    schedStart !== null && schedEnd !== null
+      ? evaluateSlotTimeWindow(dateIso, schedStart, schedEnd, new Date())
+      : null;
+
+  // Never restore an upcoming-window timer, and never auto-resume a missed-window timer
+  if (slotWindow?.status === 'upcoming') {
+    return {
+      activeBlockId: null,
+      dateIso: getTodayClampedIso(),
+      scheduledStartMinutes: null,
+      scheduledEndMinutes: null,
+      timerTotalSeconds: 3600,
+      timerSecondsLeft: 3600,
+      timerEndTime: null,
+      timerRunning: false,
+      breakActive: false,
+      breakSecondsLeft: 300,
+      breakEndTime: null,
+      awayHiddenAt: null,
+    };
+  }
+
   const total =
     typeof parsed.timerTotalSeconds === 'number' && parsed.timerTotalSeconds > 0
       ? Math.round(parsed.timerTotalSeconds)
@@ -251,14 +284,20 @@ function hydrateTimerSnapshotFromParsed(
     typeof parsed.timerSecondsLeft === 'number' && parsed.timerSecondsLeft >= 0
       ? Math.round(parsed.timerSecondsLeft)
       : total;
-  const running = Boolean(parsed.timerRunning && parsed.activeBlockId);
+  const running = Boolean(
+    parsed.timerRunning &&
+      parsed.activeBlockId &&
+      (!slotWindow || slotWindow.status === 'active'),
+  );
   const endTime =
     running && typeof parsed.timerEndTime === 'number' ? parsed.timerEndTime : null;
   if (running && endTime) {
     left = Math.max(0, Math.ceil((endTime - Date.now()) / 1000));
   }
 
-  const breakActive = Boolean(parsed.breakActive);
+  const breakActive = Boolean(
+    parsed.breakActive && (!slotWindow || slotWindow.status === 'active'),
+  );
   let breakLeft =
     typeof parsed.breakSecondsLeft === 'number' && parsed.breakSecondsLeft >= 0
       ? Math.round(parsed.breakSecondsLeft)
@@ -272,14 +311,8 @@ function hydrateTimerSnapshotFromParsed(
   return {
     activeBlockId: typeof parsed.activeBlockId === 'string' ? parsed.activeBlockId : null,
     dateIso,
-    scheduledStartMinutes:
-      typeof parsed.scheduledStartMinutes === 'number'
-        ? Math.max(0, Math.min(1440, Math.round(parsed.scheduledStartMinutes)))
-        : null,
-    scheduledEndMinutes:
-      typeof parsed.scheduledEndMinutes === 'number'
-        ? Math.max(0, Math.min(1440, Math.round(parsed.scheduledEndMinutes)))
-        : null,
+    scheduledStartMinutes: schedStart,
+    scheduledEndMinutes: schedEnd,
     timerTotalSeconds: total,
     timerSecondsLeft: left,
     timerEndTime: left > 0 ? endTime : null,
@@ -1349,40 +1382,49 @@ export default function App() {
                   typeof cloudTimer.scheduledEndMinutes === 'number'
                     ? Math.max(0, Math.min(1440, Math.round(cloudTimer.scheduledEndMinutes)))
                     : null;
-                setActiveBlockId(cBlockId);
-                setActiveTimerDateIso(cDateIso);
-                activeTimerDateIsoRef.current = cDateIso;
-                const nextRange =
+                const cloudWindow =
                   cSchedStart !== null && cSchedEnd !== null
-                    ? { startMinutes: cSchedStart, endMinutes: cSchedEnd }
+                    ? evaluateSlotTimeWindow(cDateIso, cSchedStart, cSchedEnd, new Date())
                     : null;
-                setActiveTimerScheduledRange(nextRange);
-                activeTimerScheduledRangeRef.current = nextRange;
-                setTimerTotalSeconds(cTotal);
-                setTimerSecondsLeft(cLeft);
-                timerEndTimeRef.current = cLeft > 0 ? cEndMs : null;
-                setTimerRunning(cRunning && cLeft > 0);
-                breakEndTimeRef.current = cBreakLeft > 0 ? cBreakEndMs : null;
-                setBreakActive(cBreakActive && cBreakLeft > 0);
-                setBreakSecondsLeft(cBreakLeft);
-                saveTimerSnapshot(
-                  {
-                    activeBlockId: cBlockId,
-                    dateIso: cDateIso,
-                    scheduledStartMinutes: cSchedStart,
-                    scheduledEndMinutes: cSchedEnd,
-                    timerTotalSeconds: cTotal,
-                    timerSecondsLeft: cLeft,
-                    timerEndTime: cLeft > 0 ? cEndMs : null,
-                    timerRunning: cRunning && cLeft > 0,
-                    breakActive: cBreakActive && cBreakLeft > 0,
-                    breakSecondsLeft: cBreakLeft,
-                    breakEndTime: cBreakLeft > 0 ? cBreakEndMs : null,
-                  },
-                  { syncCloud: false },
-                );
-                if (cRunning && cLeft <= 0) {
-                  pendingFinishedOnLoadRef.current = { blockId: cBlockId, dateIso: cDateIso };
+                if (cloudWindow?.status !== 'upcoming') {
+                  const canAutoRun = !cloudWindow || cloudWindow.status === 'active';
+                  const safeRunning = cRunning && canAutoRun && cLeft > 0;
+                  const safeBreak = cBreakActive && canAutoRun && cBreakLeft > 0;
+                  setActiveBlockId(cBlockId);
+                  setActiveTimerDateIso(cDateIso);
+                  activeTimerDateIsoRef.current = cDateIso;
+                  const nextRange =
+                    cSchedStart !== null && cSchedEnd !== null
+                      ? { startMinutes: cSchedStart, endMinutes: cSchedEnd }
+                      : null;
+                  setActiveTimerScheduledRange(nextRange);
+                  activeTimerScheduledRangeRef.current = nextRange;
+                  setTimerTotalSeconds(cTotal);
+                  setTimerSecondsLeft(cLeft);
+                  timerEndTimeRef.current = safeRunning && cLeft > 0 ? cEndMs : null;
+                  setTimerRunning(safeRunning);
+                  breakEndTimeRef.current = safeBreak && cBreakLeft > 0 ? cBreakEndMs : null;
+                  setBreakActive(safeBreak);
+                  setBreakSecondsLeft(cBreakLeft);
+                  saveTimerSnapshot(
+                    {
+                      activeBlockId: cBlockId,
+                      dateIso: cDateIso,
+                      scheduledStartMinutes: cSchedStart,
+                      scheduledEndMinutes: cSchedEnd,
+                      timerTotalSeconds: cTotal,
+                      timerSecondsLeft: cLeft,
+                      timerEndTime: safeRunning && cLeft > 0 ? cEndMs : null,
+                      timerRunning: safeRunning,
+                      breakActive: safeBreak,
+                      breakSecondsLeft: cBreakLeft,
+                      breakEndTime: safeBreak && cBreakLeft > 0 ? cBreakEndMs : null,
+                    },
+                    { syncCloud: false },
+                  );
+                  if (cRunning && cLeft <= 0 && canAutoRun) {
+                    pendingFinishedOnLoadRef.current = { blockId: cBlockId, dateIso: cDateIso };
+                  }
                 }
               }
             }
@@ -3079,20 +3121,44 @@ export default function App() {
     await persistUserSettings({ vaultPin: record });
   };
 
+  const getActiveTimerSlotGuard = () => {
+    const timerDate = activeTimerDateIsoRef.current;
+    const blk =
+      activeTimerBlocksRef.current.find((b) => b.id === activeBlockIdRef.current) ??
+      activeBlocksRef.current.find((b) => b.id === activeBlockIdRef.current);
+    const startMins =
+      activeTimerScheduledRangeRef.current?.startMinutes ?? blk?.startMinutes ?? null;
+    const endMins =
+      activeTimerScheduledRangeRef.current?.endMinutes ?? blk?.endMinutes ?? null;
+
+    if (startMins !== null && endMins !== null) {
+      return getSlotStartGuard(timerDate, startMins, endMins, new Date());
+    }
+    const todayIso = getTodayClampedIso();
+    if (isFutureDateIso(timerDate, todayIso)) {
+      return getSlotStartGuard(timerDate, 0, 1440, new Date());
+    }
+    if (timerDate < todayIso) {
+      return {
+        allowed: false,
+        status: 'missed' as const,
+        message: "This session's time has already passed.",
+      };
+    }
+    return { allowed: true, status: 'active' as const, message: null };
+  };
+
   const setTimerRunningState = (shouldRun: boolean, overrideSeconds?: number) => {
     if (shouldRun) {
       const timerDate = activeTimerDateIsoRef.current;
-      if (!activeBlockIdRef.current || isFutureDateIso(timerDate)) {
-        const blk =
-          activeTimerBlocksRef.current.find((b) => b.id === activeBlockIdRef.current) ??
-          activeBlocksRef.current.find((b) => b.id === activeBlockIdRef.current);
-        const startMins =
-          activeTimerScheduledRangeRef.current?.startMinutes ?? blk?.startMinutes ?? 0;
-        if (isFutureDateIso(timerDate)) {
-          showToast(formatFutureSlotBlockedMessage(timerDate, startMins));
+      const guard = getActiveTimerSlotGuard();
+      if (!activeBlockIdRef.current || !guard.allowed) {
+        if (guard.message) {
+          showToast(guard.message);
         }
         timerEndTimeRef.current = null;
         setTimerRunning(false);
+        saveTimerSnapshot({ timerRunning: false, timerEndTime: null });
         return;
       }
       const secs = Math.max(
@@ -3129,8 +3195,16 @@ export default function App() {
 
   const handleStartBlockTimer = (block: DailyScheduleBlock, slotDateIso?: string) => {
     const targetDateIso = slotDateIso ?? selectedDateRef.current;
-    if (isFutureDateIso(targetDateIso)) {
-      showToast(formatFutureSlotBlockedMessage(targetDateIso, block.startMinutes));
+    const guard = getSlotStartGuard(
+      targetDateIso,
+      block.startMinutes,
+      block.endMinutes,
+      new Date(),
+    );
+    if (!guard.allowed) {
+      if (guard.message) {
+        showToast(guard.message);
+      }
       return;
     }
 
@@ -3196,12 +3270,10 @@ export default function App() {
   };
 
   const handleStartBreak = () => {
-    if (!activeBlockIdRef.current || isFutureDateIso(activeTimerDateIsoRef.current)) {
-      if (isFutureDateIso(activeTimerDateIsoRef.current)) {
-        const blk = activeTimerBlocksRef.current.find((b) => b.id === activeBlockIdRef.current);
-        showToast(
-          formatFutureSlotBlockedMessage(activeTimerDateIsoRef.current, blk?.startMinutes ?? 0),
-        );
+    const guard = getActiveTimerSlotGuard();
+    if (!activeBlockIdRef.current || !guard.allowed) {
+      if (guard.message) {
+        showToast(guard.message);
       }
       return;
     }
@@ -3226,8 +3298,11 @@ export default function App() {
     setBreakActive(false);
     setBreakFinishedAlert(null);
     saveTimerSnapshot({ breakActive: false, breakSecondsLeft: 0, breakEndTime: null });
-    if (activeBlockIdRef.current && !isFutureDateIso(activeTimerDateIsoRef.current)) {
+    const guard = getActiveTimerSlotGuard();
+    if (activeBlockIdRef.current && guard.allowed) {
       setTimerRunningState(true);
+    } else if (activeBlockIdRef.current && guard.message) {
+      showToast(guard.message);
     }
   };
 
@@ -3315,7 +3390,7 @@ export default function App() {
     if (
       currentClass.pausedSelfStudy &&
       activeBlockIdRef.current &&
-      !isFutureDateIso(activeTimerDateIsoRef.current) &&
+      getActiveTimerSlotGuard().allowed &&
       timerSecondsLeftRef.current > 0
     ) {
       setTimerRunningState(true);
@@ -3351,8 +3426,15 @@ export default function App() {
     const blocksForOwnerDate = activeTimerBlocksRef.current;
     const active = blocksForOwnerDate.find((b) => b.id === activeBlockIdRef.current);
     if (!active) return;
-    if (isFutureDateIso(ownerDateIso)) {
-      showToast(formatFutureSlotBlockedMessage(ownerDateIso, active.startMinutes));
+    const { status } = evaluateSlotTimeWindow(
+      ownerDateIso,
+      active.startMinutes,
+      active.endMinutes,
+      new Date(),
+    );
+    if (status === 'upcoming') {
+      const guard = getSlotStartGuard(ownerDateIso, active.startMinutes, active.endMinutes, new Date());
+      if (guard.message) showToast(guard.message);
       return;
     }
     setTimerRunning(false);
@@ -6181,6 +6263,12 @@ export default function App() {
             onSignOut={() => void handleSignOut()}
             selectedDate={selectedDate}
             activeTimerDateIso={activeTimerDateIso}
+            activeTimerStartMinutes={
+              activeBlockObj?.startMinutes ?? activeTimerScheduledRange?.startMinutes ?? null
+            }
+            activeTimerEndMinutes={
+              activeBlockObj?.endMinutes ?? activeTimerScheduledRange?.endMinutes ?? null
+            }
             activeBlockTitle={activeBlockTitle}
             timerSecondsLeft={timerSecondsLeft}
             timerTotalSeconds={timerTotalSeconds}
@@ -6188,6 +6276,10 @@ export default function App() {
             breakActive={breakActive}
             breakSecondsLeft={breakSecondsLeft}
             onToggleTimer={() => setTimerRunningState(!timerRunning)}
+            onNotifyBlockedTimer={() => {
+              const guard = getActiveTimerSlotGuard();
+              if (guard.message) showToast(guard.message);
+            }}
             onResetTimer={handleResetTimer}
             dailyLogs={dailyLogs}
             studyStreak={studyStreak}
@@ -6237,9 +6329,17 @@ export default function App() {
                 onStartBreak={handleStartBreak}
                 onEndBreakAndResume={handleEndBreakAndResume}
                 onStartBlockTimer={handleStartBlockTimer}
-                onNotifyFutureSlotBlocked={(blk, dateIso) =>
-                  showToast(formatFutureSlotBlockedMessage(dateIso, blk.startMinutes))
-                }
+                onNotifySlotBlocked={(blk, dateIso) => {
+                  const guard = getSlotStartGuard(
+                    dateIso,
+                    blk.startMinutes,
+                    blk.endMinutes,
+                    new Date(),
+                  );
+                  if (guard.message) {
+                    showToast(guard.message);
+                  }
+                }}
                 onToggleTimer={() => setTimerRunningState(!timerRunning)}
                 onResetTimer={handleResetTimer}
                 onToggleBlockComplete={(b) => void handleToggleBlockComplete(b)}

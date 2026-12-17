@@ -14,6 +14,7 @@ import {
 import { DailyLog } from '../types/timetable';
 import { PWAInstallButton } from './PWAInstallButton';
 import {
+  evaluateSlotTimeWindow,
   formatCountdownHMS,
   formatDateHuman,
   formatShortDateLabel,
@@ -28,6 +29,8 @@ interface SidebarProps {
   onSignOut: () => void;
   selectedDate: string;
   activeTimerDateIso?: string;
+  activeTimerStartMinutes?: number | null;
+  activeTimerEndMinutes?: number | null;
   activeBlockTitle: string | null;
   timerSecondsLeft: number;
   timerTotalSeconds: number;
@@ -35,6 +38,7 @@ interface SidebarProps {
   breakActive: boolean;
   breakSecondsLeft: number;
   onToggleTimer: () => void;
+  onNotifyBlockedTimer?: () => void;
   onResetTimer: () => void;
   dailyLogs: Record<string, DailyLog>;
   studyStreak: number;
@@ -50,6 +54,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSignOut,
   selectedDate,
   activeTimerDateIso,
+  activeTimerStartMinutes = null,
+  activeTimerEndMinutes = null,
   activeBlockTitle,
   timerSecondsLeft,
   timerTotalSeconds,
@@ -57,6 +63,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   breakActive,
   breakSecondsLeft,
   onToggleTimer,
+  onNotifyBlockedTimer,
   onResetTimer,
   dailyLogs,
   studyStreak,
@@ -72,9 +79,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const ringOffset = ringCircumference * (1 - progressRatio);
   const isSunday = isSundayIso(selectedDate);
   const isViewingFutureDate = isFutureDateIso(selectedDate);
-  const isTimerFutureLocked = Boolean(
-    activeTimerDateIso && isFutureDateIso(activeTimerDateIso),
-  );
+  const activeTimerWindowStatus =
+    activeTimerDateIso &&
+    activeTimerStartMinutes !== null &&
+    activeTimerEndMinutes !== null
+      ? evaluateSlotTimeWindow(
+          activeTimerDateIso,
+          activeTimerStartMinutes,
+          activeTimerEndMinutes,
+        ).status
+      : activeTimerDateIso && isFutureDateIso(activeTimerDateIso)
+        ? 'upcoming'
+        : 'active';
+  const isTimerWindowBlocked =
+    !activeBlockTitle || (!timerRunning && activeTimerWindowStatus !== 'active');
 
   const loggedEntries = Object.values(dailyLogs);
   const totalLoggedHours =
@@ -172,12 +190,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
             {!breakActive && (
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={!activeBlockTitle || isTimerFutureLocked}
-                  onClick={onToggleTimer}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium btn-accent rounded-md disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                <span
+                  className="flex-1 inline-flex"
+                  onClick={() => {
+                    if (activeBlockTitle && isTimerWindowBlocked) {
+                      onNotifyBlockedTimer?.();
+                    }
+                  }}
                 >
+                  <button
+                    type="button"
+                    disabled={isTimerWindowBlocked}
+                    onClick={onToggleTimer}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium btn-accent rounded-md disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                  >
                   {timerRunning ? (
                     <>
                       <Pause className="w-3.5 h-3.5" />
@@ -191,7 +217,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       </span>
                     </>
                   )}
-                </button>
+                  </button>
+                </span>
                 <button
                   type="button"
                   aria-label="Reset countdown timer"

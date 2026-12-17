@@ -126,7 +126,71 @@ export function formatFutureSlotBlockedMessage(
   dateIso: string,
   startMinutes: number,
 ): string {
-  return `This session is scheduled for ${formatShortDateLabel(dateIso)} at ${formatTime12h(startMinutes)} and cannot be started early.`;
+  return `This session starts on ${formatShortDateLabel(dateIso)} at ${formatTime12h(startMinutes)}.`;
+}
+
+export function buildLocalSlotDateTime(
+  dateIso: string,
+  minutesFromMidnight: number,
+): Date {
+  const [y, m, d] = dateIso.split('-').map(Number);
+  const clampedMins = Math.max(0, Math.min(1440, Math.round(minutesFromMidnight)));
+  const hrs = Math.floor(clampedMins / 60);
+  const mins = clampedMins % 60;
+  return new Date(y, (m || 1) - 1, d || 1, hrs, mins, 0, 0);
+}
+
+export type SlotWindowStatus = 'upcoming' | 'active' | 'missed';
+
+export function evaluateSlotTimeWindow(
+  dateIso: string,
+  startMinutes: number,
+  endMinutes: number,
+  now: Date = new Date(),
+): {
+  status: SlotWindowStatus;
+  slotStartDateTime: Date;
+  slotEndDateTime: Date;
+} {
+  const slotStartDateTime = buildLocalSlotDateTime(dateIso, startMinutes);
+  const safeEndMins = Math.max(startMinutes + 1, endMinutes);
+  const slotEndDateTime = buildLocalSlotDateTime(dateIso, safeEndMins);
+  const nowMs = now.getTime();
+  if (nowMs < slotStartDateTime.getTime()) {
+    return { status: 'upcoming', slotStartDateTime, slotEndDateTime };
+  }
+  if (nowMs >= slotEndDateTime.getTime()) {
+    return { status: 'missed', slotStartDateTime, slotEndDateTime };
+  }
+  return { status: 'active', slotStartDateTime, slotEndDateTime };
+}
+
+export function getSlotStartGuard(
+  dateIso: string,
+  startMinutes: number,
+  endMinutes: number,
+  now: Date = new Date(),
+): {
+  allowed: boolean;
+  status: SlotWindowStatus;
+  message: string | null;
+} {
+  const { status } = evaluateSlotTimeWindow(dateIso, startMinutes, endMinutes, now);
+  if (status === 'upcoming') {
+    return {
+      allowed: false,
+      status,
+      message: `This session starts on ${formatShortDateLabel(dateIso)} at ${formatTime12h(startMinutes)}.`,
+    };
+  }
+  if (status === 'missed') {
+    return {
+      allowed: false,
+      status,
+      message: "This session's time has already passed.",
+    };
+  }
+  return { allowed: true, status, message: null };
 }
 
 export function formatCountdownHMS(totalSeconds: number): string {

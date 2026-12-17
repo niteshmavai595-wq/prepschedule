@@ -61,6 +61,7 @@ import {
   MIN_DATE_ISO,
   MONTH_LABELS,
   addDaysIso,
+  evaluateSlotTimeWindow,
   formatCountdownHMS,
   formatDateHuman,
   formatShortDateLabel,
@@ -126,7 +127,7 @@ interface DailyScheduleViewProps {
   onStartBreak: () => void;
   onEndBreakAndResume: () => void;
   onStartBlockTimer: (block: DailyScheduleBlock, slotDateIso?: string) => void;
-  onNotifyFutureSlotBlocked: (block: DailyScheduleBlock, dateIso: string) => void;
+  onNotifySlotBlocked: (block: DailyScheduleBlock, dateIso: string) => void;
   onToggleTimer: () => void;
   onResetTimer: () => void;
   onToggleBlockComplete: (block: DailyScheduleBlock) => void;
@@ -198,7 +199,7 @@ export const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
   onStartBreak,
   onEndBreakAndResume,
   onStartBlockTimer,
-  onNotifyFutureSlotBlocked,
+  onNotifySlotBlocked,
   onToggleTimer,
   onResetTimer,
   onToggleBlockComplete,
@@ -336,7 +337,16 @@ export const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
     [selectedDate, customEvents],
   );
   const activeBlock = activeTimerBlock;
-  const isActiveTimerFutureDate = isFutureDateIso(activeTimerDateIso, realTodayIso);
+  const activeTimerWindow = activeBlock
+    ? evaluateSlotTimeWindow(
+        activeTimerDateIso,
+        activeBlock.startMinutes,
+        activeBlock.endMinutes,
+        now,
+      )
+    : null;
+  const isActiveTimerStartBlocked =
+    !activeBlock || (!timerRunning && activeTimerWindow?.status !== 'active');
 
   const safeTotal = Math.max(1, timerTotalSeconds);
   const progressRatio = breakActive
@@ -1004,59 +1014,62 @@ export const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
                 const isCompleted = completedSet.has(block.id);
                 const isActive =
                   activeBlockId === block.id && activeTimerDateIso === selectedDate;
-                const isFutureSlot = isViewingFutureDate;
-                const scheduledAtLabel = `Scheduled for ${shortSelectedDate} at ${formatTime12h(block.startMinutes)}`;
-                const lockTooltip = `Locked until scheduled time (${shortSelectedDate} at ${formatTime12h(block.startMinutes)})`;
+                const windowEval = evaluateSlotTimeWindow(
+                  selectedDate,
+                  block.startMinutes,
+                  block.endMinutes,
+                  now,
+                );
+                const isUpcomingSlot = windowEval.status === 'upcoming';
+                const isMissedSlot = windowEval.status === 'missed';
+                const isLiveWindow = windowEval.status === 'active';
+                const isStartBlocked = !isLiveWindow;
 
-                const slotStatus: 'completed' | 'missed' | 'happening' | 'upcoming' | 'past-date' =
-                  isCompleted
-                    ? 'completed'
-                    : isViewingToday
-                      ? nowMinutes >= block.endMinutes
-                        ? 'missed'
-                        : nowMinutes >= block.startMinutes
-                          ? 'happening'
-                          : 'upcoming'
-                      : selectedDate > realTodayIso
-                        ? 'upcoming'
-                        : 'past-date';
+                const startTimeLabel = formatTime12h(block.startMinutes);
+                const upcomingTooltip = `Starts on ${shortSelectedDate} at ${startTimeLabel}`;
+                const missedTooltip = "This session's time has already passed.";
+                const cardLockTooltip = isUpcomingSlot
+                  ? upcomingTooltip
+                  : isMissedSlot
+                    ? missedTooltip
+                    : undefined;
 
-                const isMissed = slotStatus === 'missed';
-                const isHappening = slotStatus === 'happening';
+                const isMissed = isMissedSlot && !isCompleted;
+                const isHappening = isLiveWindow && !isCompleted;
                 const isCatchUpOpen = catchUpBlockId === block.id;
 
                 return (
                   <div
                     key={block.id}
                     onClick={() => {
-                      if (isFutureSlot) {
-                        onNotifyFutureSlotBlocked(block, selectedDate);
+                      if (isStartBlocked) {
+                        onNotifySlotBlocked(block, selectedDate);
                         return;
                       }
                       onStartBlockTimer(block, selectedDate);
                     }}
                     role="button"
                     tabIndex={0}
-                    aria-disabled={isFutureSlot}
-                    title={isFutureSlot ? lockTooltip : undefined}
+                    aria-disabled={isStartBlocked}
+                    title={cardLockTooltip}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        if (isFutureSlot) {
-                          onNotifyFutureSlotBlocked(block, selectedDate);
+                        if (isStartBlocked) {
+                          onNotifySlotBlocked(block, selectedDate);
                           return;
                         }
                         onStartBlockTimer(block, selectedDate);
                       }
                     }}
                     className={`tactile-card theme-surface border rounded-xl overflow-hidden transition-all duration-150 ${
-                      isFutureSlot ? 'cursor-not-allowed' : 'cursor-pointer'
+                      isStartBlocked ? 'cursor-not-allowed' : 'cursor-pointer'
                     } ${
                       isActive
                         ? 'ring-2 ring-blue-500 shadow-sm'
                         : isHappening
                           ? 'ring-2 ring-emerald-500/80 shadow-[0_0_22px_-5px_rgba(16,185,129,0.5)]'
-                          : isFutureSlot
+                          : isStartBlocked
                             ? 'opacity-90'
                             : 'hover:opacity-95'
                     } ${isCompleted ? 'opacity-80' : ''}`}
@@ -1065,34 +1078,34 @@ export const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
                     <div className="p-4 flex flex-col gap-3">
                       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                         <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                          {/* Tickbox / Start button: locked for future dates, active for today/past */}
+                          {/* Tickbox / Start button: strictly enabled only within local start..end window */}
                           <span
                             className="inline-flex shrink-0"
                             title={
-                              isFutureSlot
-                                ? lockTooltip
+                              isStartBlocked
+                                ? cardLockTooltip
                                 : `Start timer for ${block.subjectName}`
                             }
                             onClick={(e) => {
-                              if (isFutureSlot) {
+                              if (isStartBlocked) {
                                 e.stopPropagation();
-                                onNotifyFutureSlotBlocked(block, selectedDate);
+                                onNotifySlotBlocked(block, selectedDate);
                               }
                             }}
                           >
                             <button
                               type="button"
-                              disabled={isFutureSlot}
-                              aria-disabled={isFutureSlot}
+                              disabled={isStartBlocked}
+                              aria-disabled={isStartBlocked}
                               aria-label={
-                                isFutureSlot
-                                  ? lockTooltip
+                                isStartBlocked
+                                  ? cardLockTooltip
                                   : `Start timer for ${block.subjectName}`
                               }
                               onClick={(e) => {
                                 e.stopPropagation();
-                                if (isFutureSlot) {
-                                  onNotifyFutureSlotBlocked(block, selectedDate);
+                                if (isStartBlocked) {
+                                  onNotifySlotBlocked(block, selectedDate);
                                   return;
                                 }
                                 onStartBlockTimer(block, selectedDate);
@@ -1100,19 +1113,19 @@ export const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
                               className={`mt-0.5 w-7 h-7 rounded-md border shrink-0 flex items-center justify-center transition-colors ${
                                 isCompleted
                                   ? 'bg-emerald-600 border-emerald-600 text-white'
-                                  : isFutureSlot
+                                  : isStartBlocked
                                     ? 'theme-inset theme-border theme-muted opacity-65 cursor-not-allowed'
                                     : isActive
                                       ? 'border-accent bg-accent-soft text-accent'
-                                      : isMissed
-                                        ? 'border-amber-500/60 bg-amber-500/10 text-amber-500 hover:bg-amber-500/20'
-                                        : 'theme-inset theme-border text-transparent hover:border-current'
+                                      : 'border-emerald-500/60 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 hover:bg-emerald-500/20'
                               }`}
                             >
                               {isCompleted ? (
                                 <Check className="w-4 h-4" />
-                              ) : isFutureSlot ? (
+                              ) : isUpcomingSlot ? (
                                 <Lock className="w-3.5 h-3.5" />
+                              ) : isMissedSlot ? (
+                                <Clock className="w-3.5 h-3.5" />
                               ) : (
                                 <Play className="w-3 h-3" />
                               )}
@@ -1130,31 +1143,29 @@ export const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
                                 {block.timerMinutes} mins
                               </span>
 
-                              {isHappening && (
+                              {isLiveWindow && !isCompleted && (
                                 <span className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-semibold rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40">
                                   <span>Happening Now</span>
                                 </span>
                               )}
 
-                              {slotStatus === 'upcoming' && isViewingToday && (
-                                <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-medium rounded-md theme-inset border theme-muted">
-                                  Upcoming
-                                </span>
-                              )}
-
-                              {isFutureSlot && (
+                              {isUpcomingSlot && (
                                 <span
-                                  title={lockTooltip}
+                                  title={upcomingTooltip}
                                   className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-md theme-inset border border-amber-500/35 text-amber-700 dark:text-amber-300"
                                 >
                                   <Lock className="w-3 h-3 shrink-0" />
-                                  <span>{scheduledAtLabel}</span>
+                                  <span>Starts at {startTimeLabel}</span>
                                 </span>
                               )}
 
-                              {isMissed && (
-                                <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-medium rounded-md bg-amber-500/12 text-amber-600 dark:text-amber-300 border border-amber-500/30">
-                                  Window Passed &middot; Catch-Up Anytime
+                              {isMissedSlot && !isCompleted && (
+                                <span
+                                  title={missedTooltip}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-md bg-amber-500/12 text-amber-600 dark:text-amber-300 border border-amber-500/30"
+                                >
+                                  <Clock className="w-3 h-3 shrink-0" />
+                                  <span>Missed / Time Passed</span>
                                 </span>
                               )}
 
@@ -1187,12 +1198,26 @@ export const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
                             )}
 
                             <div className="pt-1 flex flex-wrap items-center gap-2">
-                              {isFutureSlot && (
-                                <span
-                                  title={lockTooltip}
+                              {isLiveWindow && (
+                                <button
+                                  type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    onNotifyFutureSlotBlocked(block, selectedDate);
+                                    onStartBlockTimer(block, selectedDate);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold theme-inset border border-accent text-accent rounded-md hover:bg-accent-soft transition-colors whitespace-nowrap"
+                                >
+                                  <Play className="w-3 h-3" />
+                                  <span>{isActive && timerRunning ? 'Restart Timer' : 'Start Timer'}</span>
+                                </button>
+                              )}
+
+                              {isUpcomingSlot && (
+                                <span
+                                  title={upcomingTooltip}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onNotifySlotBlocked(block, selectedDate);
                                   }}
                                   className="inline-flex"
                                 >
@@ -1203,23 +1228,30 @@ export const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
                                     className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold theme-inset border theme-border theme-muted rounded-md opacity-60 cursor-not-allowed whitespace-nowrap"
                                   >
                                     <Lock className="w-3 h-3 shrink-0" />
-                                    <span>Start Locked Until {formatTime12h(block.startMinutes)}</span>
+                                    <span>Starts at {startTimeLabel}</span>
                                   </button>
                                 </span>
                               )}
 
-                              {isMissed && (
-                                <button
-                                  type="button"
+                              {isMissedSlot && (
+                                <span
+                                  title={missedTooltip}
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    onStartBlockTimer(block, selectedDate);
+                                    onNotifySlotBlocked(block, selectedDate);
                                   }}
-                                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold theme-inset border border-accent text-accent rounded-md hover:bg-accent-soft transition-colors whitespace-nowrap"
+                                  className="inline-flex"
                                 >
-                                  <Play className="w-3 h-3" />
-                                  <span>Start Timer Now</span>
-                                </button>
+                                  <button
+                                    type="button"
+                                    disabled
+                                    aria-disabled="true"
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold theme-inset border border-amber-500/30 text-amber-600 dark:text-amber-300 rounded-md opacity-75 cursor-not-allowed whitespace-nowrap"
+                                  >
+                                    <Clock className="w-3 h-3 shrink-0" />
+                                    <span>Missed / Time Passed</span>
+                                  </button>
+                                </span>
                               )}
 
                               <button
@@ -1522,23 +1554,25 @@ export const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
                     <span
                       className="inline-flex"
                       title={
-                        isActiveTimerFutureDate && activeBlock
-                          ? `Locked until scheduled time (${formatShortDateLabel(activeTimerDateIso)} at ${formatTime12h(activeBlock.startMinutes)})`
+                        activeBlock && isActiveTimerStartBlocked
+                          ? activeTimerWindow?.status === 'upcoming'
+                            ? `Starts on ${formatShortDateLabel(activeTimerDateIso)} at ${formatTime12h(activeBlock.startMinutes)}`
+                            : "This session's time has already passed."
                           : !activeBlock && isViewingFutureDate
-                            ? `Locked until scheduled time (${shortSelectedDate})`
+                            ? `Scheduled for ${shortSelectedDate}`
                             : undefined
                       }
                       onClick={() => {
-                        if (isActiveTimerFutureDate && activeBlock) {
-                          onNotifyFutureSlotBlocked(activeBlock, activeTimerDateIso);
+                        if (activeBlock && isActiveTimerStartBlocked) {
+                          onNotifySlotBlocked(activeBlock, activeTimerDateIso);
                         } else if (!activeBlock && isViewingFutureDate && blocks.length > 0) {
-                          onNotifyFutureSlotBlocked(blocks[0], selectedDate);
+                          onNotifySlotBlocked(blocks[0], selectedDate);
                         }
                       }}
                     >
                       <button
                         type="button"
-                        disabled={!activeBlock || isActiveTimerFutureDate}
+                        disabled={isActiveTimerStartBlocked}
                         onClick={onToggleTimer}
                         className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold btn-accent rounded-lg disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
                       >

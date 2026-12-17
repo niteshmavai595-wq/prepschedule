@@ -14,8 +14,7 @@ import {
   getWeekDates,
 } from '../types/timetable';
 
-const EDITORIAL_BANNER_SRC =
-  '/src/assets/images/study_desk_editorial_1797433252450.jpg';
+const EDITORIAL_BANNER_SRC = `${import.meta.env.BASE_URL}src/assets/images/study_desk_editorial_1797433252450.jpg`;
 
 interface WeeklyTimetableProps {
   subjects: Subject[];

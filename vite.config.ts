@@ -5,7 +5,14 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig({
+export default defineConfig(({command}) => {
+  const base =
+    command === 'serve'
+      ? '/'
+      : process.env.VITE_BASE_PATH || '/prepschedule/';
+
+  return {
+    base,
     build: {
       sourcemap: false,
       minify: 'esbuild',
@@ -34,32 +41,32 @@ export default defineConfig({
           'assets/aistudio/watch_image_3c441d64.jpeg',
         ],
         manifest: {
-          id: '/',
+          id: base,
           name: 'PREPSCHEDULE',
           short_name: 'PREPSCHEDULE',
           description:
             'Lifetime customizable study timetable with Indian holiday calendar, live subject timers, batch syllabus revision tracker, Study Vault, and Google Drive auto-sync.',
-          theme_color: '#4f46e5',
-          background_color: '#ffffff',
+          theme_color: '#0b0f19',
+          background_color: '#0b0f19',
           display: 'standalone',
           orientation: 'portrait-primary',
-          start_url: '/',
-          scope: '/',
+          start_url: base,
+          scope: base,
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: `${base}pwa-192x192.png`,
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: `${base}pwa-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: `${base}pwa-maskable-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -70,8 +77,8 @@ export default defineConfig({
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
-          navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/__\/auth/, /^\/api\//],
+          navigateFallback: `${base}index.html`,
+          navigateFallbackDenylist: [/^\/__\/auth/, /\/api\//],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,webp,woff,woff2}'],
           runtimeCaching: [
@@ -138,8 +145,8 @@ export default defineConfig({
           type: 'module',
         },
       }),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
+      // Copies src/assets into dist/ so URLs like
+      // "<base>src/assets/images/..." still resolve
       // in production builds. Do not remove.
       {
         name: 'copy-unbundled-src-assets',
@@ -175,4 +182,5 @@ export default defineConfig({
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
+  };
 });
