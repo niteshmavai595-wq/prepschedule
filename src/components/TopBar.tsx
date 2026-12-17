@@ -13,6 +13,7 @@ import {
   FolderOpen,
   HardDriveDownload,
   Home,
+  Info,
   LayoutList,
   LogIn,
   LogOut,
@@ -578,6 +579,19 @@ export const TopBar: React.FC<TopBarProps> = ({
                       </span>
                       <span className="truncate">Android APK Download Page</span>
                     </button>
+                  </div>
+
+                  {/* App Info / About Row */}
+                  <div className="border-t theme-border px-4 py-2.5 flex items-center gap-2.5 theme-inset">
+                    <Info className="w-3.5 h-3.5 text-accent shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider theme-muted leading-none">
+                        App Info &middot; About
+                      </p>
+                      <p className="text-xs font-medium theme-text mt-1">
+                        PrepSchedule &mdash; Developed by Nitesh Mavai
+                      </p>
+                    </div>
                   </div>
 
                   {/* Bottom Sign Out / Sign In Action */}

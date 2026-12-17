@@ -97,6 +97,15 @@ export function formatDateHuman(iso: string): string {
   });
 }
 
+export function formatShortDateLabel(iso: string): string {
+  const d = parseIsoDate(iso);
+  return d.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
 export function formatTime12h(totalMinutes: number): string {
   const clamped = Math.max(0, Math.min(1440, Math.round(totalMinutes)));
   const h24 = Math.floor(clamped / 60) % 24;
@@ -104,6 +113,20 @@ export function formatTime12h(totalMinutes: number): string {
   const period = h24 >= 12 ? 'PM' : 'AM';
   const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
   return `${h12}:${String(m).padStart(2, '0')} ${period}`;
+}
+
+export function isFutureDateIso(
+  dateIso: string,
+  todayIso: string = getTodayClampedIso(),
+): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(dateIso) && dateIso > todayIso;
+}
+
+export function formatFutureSlotBlockedMessage(
+  dateIso: string,
+  startMinutes: number,
+): string {
+  return `This session is scheduled for ${formatShortDateLabel(dateIso)} at ${formatTime12h(startMinutes)} and cannot be started early.`;
 }
 
 export function formatCountdownHMS(totalSeconds: number): string {

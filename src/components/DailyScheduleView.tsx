@@ -63,9 +63,11 @@ import {
   addDaysIso,
   formatCountdownHMS,
   formatDateHuman,
+  formatShortDateLabel,
   formatTime12h,
   getHolidaysForDate,
   getTodayClampedIso,
+  isFutureDateIso,
   isSundayIso,
   toIsoDate,
 } from '../utils/calendar2026_2027';
@@ -114,6 +116,8 @@ interface DailyScheduleViewProps {
   onSaveMockTest: (payload: Omit<MockTestLog, 'id' | 'ownerId'>) => Promise<void>;
   onOpenMockHistoryTab: () => void;
   activeBlockId: string | null;
+  activeTimerDateIso: string;
+  activeTimerBlock: DailyScheduleBlock | null;
   timerSecondsLeft: number;
   timerTotalSeconds: number;
   timerRunning: boolean;
@@ -121,7 +125,8 @@ interface DailyScheduleViewProps {
   breakSecondsLeft: number;
   onStartBreak: () => void;
   onEndBreakAndResume: () => void;
-  onStartBlockTimer: (block: DailyScheduleBlock) => void;
+  onStartBlockTimer: (block: DailyScheduleBlock, slotDateIso?: string) => void;
+  onNotifyFutureSlotBlocked: (block: DailyScheduleBlock, dateIso: string) => void;
   onToggleTimer: () => void;
   onResetTimer: () => void;
   onToggleBlockComplete: (block: DailyScheduleBlock) => void;
@@ -183,6 +188,8 @@ export const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
   onSaveMockTest,
   onOpenMockHistoryTab,
   activeBlockId,
+  activeTimerDateIso,
+  activeTimerBlock,
   timerSecondsLeft,
   timerTotalSeconds,
   timerRunning,
@@ -191,6 +198,7 @@ export const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
   onStartBreak,
   onEndBreakAndResume,
   onStartBlockTimer,
+  onNotifyFutureSlotBlocked,
   onToggleTimer,
   onResetTimer,
   onToggleBlockComplete,
@@ -312,6 +320,8 @@ export const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
 
   const realTodayIso = toIsoDate(now);
   const isViewingToday = selectedDate === realTodayIso;
+  const isViewingFutureDate = isFutureDateIso(selectedDate, realTodayIso);
+  const shortSelectedDate = formatShortDateLabel(selectedDate);
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
   const latestEndMinutes =
     blocks.length > 0 ? Math.max(...blocks.map((b) => b.endMinutes)) : 0;
@@ -325,7 +335,8 @@ export const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
     () => getHolidaysForDate(selectedDate, customEvents),
     [selectedDate, customEvents],
   );
-  const activeBlock = blocks.find((b) => b.id === activeBlockId) ?? null;
+  const activeBlock = activeTimerBlock;
+  const isActiveTimerFutureDate = isFutureDateIso(activeTimerDateIso, realTodayIso);
 
   const safeTotal = Math.max(1, timerTotalSeconds);
   const progressRatio = breakActive
@@ -958,7 +969,9 @@ export const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
                 Daily Subjects
               </h2>
               <p className="text-xs theme-muted">
-                Click any subject card or tick its checkbox to start its live countdown timer
+                {isViewingFutureDate
+                  ? `Future schedule (${shortSelectedDate}) — Start timers stay locked until their scheduled date and time`
+                  : 'Click any subject card or tick its checkbox to start its live countdown timer'}
               </p>
             </div>
             <button
@@ -989,7 +1002,11 @@ export const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
               {blocks.map((block) => {
                 const theme = getColorTheme(block.color);
                 const isCompleted = completedSet.has(block.id);
-                const isActive = activeBlockId === block.id;
+                const isActive =
+                  activeBlockId === block.id && activeTimerDateIso === selectedDate;
+                const isFutureSlot = isViewingFutureDate;
+                const scheduledAtLabel = `Scheduled for ${shortSelectedDate} at ${formatTime12h(block.startMinutes)}`;
+                const lockTooltip = `Locked until scheduled time (${shortSelectedDate} at ${formatTime12h(block.startMinutes)})`;
 
                 const slotStatus: 'completed' | 'missed' | 'happening' | 'upcoming' | 'past-date' =
                   isCompleted
@@ -1006,62 +1023,101 @@ export const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
 
                 const isMissed = slotStatus === 'missed';
                 const isHappening = slotStatus === 'happening';
-                // Never lock or disable missed/past subjects — student can study or log catch-up anytime!
-                const canAutoStartOnCardClick = true;
                 const isCatchUpOpen = catchUpBlockId === block.id;
 
                 return (
                   <div
                     key={block.id}
                     onClick={() => {
-                      if (canAutoStartOnCardClick) {
-                        onStartBlockTimer(block);
+                      if (isFutureSlot) {
+                        onNotifyFutureSlotBlocked(block, selectedDate);
+                        return;
                       }
+                      onStartBlockTimer(block, selectedDate);
                     }}
                     role="button"
                     tabIndex={0}
+                    aria-disabled={isFutureSlot}
+                    title={isFutureSlot ? lockTooltip : undefined}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        onStartBlockTimer(block);
+                        if (isFutureSlot) {
+                          onNotifyFutureSlotBlocked(block, selectedDate);
+                          return;
+                        }
+                        onStartBlockTimer(block, selectedDate);
                       }
                     }}
-                    className={`tactile-card theme-surface border rounded-xl overflow-hidden transition-all duration-150 cursor-pointer ${
+                    className={`tactile-card theme-surface border rounded-xl overflow-hidden transition-all duration-150 ${
+                      isFutureSlot ? 'cursor-not-allowed' : 'cursor-pointer'
+                    } ${
                       isActive
                         ? 'ring-2 ring-blue-500 shadow-sm'
                         : isHappening
                           ? 'ring-2 ring-emerald-500/80 shadow-[0_0_22px_-5px_rgba(16,185,129,0.5)]'
-                          : 'hover:opacity-95'
+                          : isFutureSlot
+                            ? 'opacity-90'
+                            : 'hover:opacity-95'
                     } ${isCompleted ? 'opacity-80' : ''}`}
                   >
                     <div className={`h-1 w-full ${theme.bar}`} />
                     <div className="p-4 flex flex-col gap-3">
                       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                         <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                          {/* Tickbox: starts countdown timer anytime (even if slot time passed) */}
-                          <button
-                            type="button"
-                            aria-label={`Start timer for ${block.subjectName}`}
+                          {/* Tickbox / Start button: locked for future dates, active for today/past */}
+                          <span
+                            className="inline-flex shrink-0"
+                            title={
+                              isFutureSlot
+                                ? lockTooltip
+                                : `Start timer for ${block.subjectName}`
+                            }
                             onClick={(e) => {
-                              e.stopPropagation();
-                              onStartBlockTimer(block);
+                              if (isFutureSlot) {
+                                e.stopPropagation();
+                                onNotifyFutureSlotBlocked(block, selectedDate);
+                              }
                             }}
-                            className={`mt-0.5 w-7 h-7 rounded-md border shrink-0 flex items-center justify-center transition-colors ${
-                              isCompleted
-                                ? 'bg-emerald-600 border-emerald-600 text-white'
-                                : isActive
-                                  ? 'border-accent bg-accent-soft text-accent'
-                                  : isMissed
-                                    ? 'border-amber-500/60 bg-amber-500/10 text-amber-500 hover:bg-amber-500/20'
-                                    : 'theme-inset theme-border text-transparent hover:border-current'
-                            }`}
                           >
-                            {isCompleted ? (
-                              <Check className="w-4 h-4" />
-                            ) : (
-                              <Play className="w-3 h-3" />
-                            )}
-                          </button>
+                            <button
+                              type="button"
+                              disabled={isFutureSlot}
+                              aria-disabled={isFutureSlot}
+                              aria-label={
+                                isFutureSlot
+                                  ? lockTooltip
+                                  : `Start timer for ${block.subjectName}`
+                              }
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (isFutureSlot) {
+                                  onNotifyFutureSlotBlocked(block, selectedDate);
+                                  return;
+                                }
+                                onStartBlockTimer(block, selectedDate);
+                              }}
+                              className={`mt-0.5 w-7 h-7 rounded-md border shrink-0 flex items-center justify-center transition-colors ${
+                                isCompleted
+                                  ? 'bg-emerald-600 border-emerald-600 text-white'
+                                  : isFutureSlot
+                                    ? 'theme-inset theme-border theme-muted opacity-65 cursor-not-allowed'
+                                    : isActive
+                                      ? 'border-accent bg-accent-soft text-accent'
+                                      : isMissed
+                                        ? 'border-amber-500/60 bg-amber-500/10 text-amber-500 hover:bg-amber-500/20'
+                                        : 'theme-inset theme-border text-transparent hover:border-current'
+                              }`}
+                            >
+                              {isCompleted ? (
+                                <Check className="w-4 h-4" />
+                              ) : isFutureSlot ? (
+                                <Lock className="w-3.5 h-3.5" />
+                              ) : (
+                                <Play className="w-3 h-3" />
+                              )}
+                            </button>
+                          </span>
 
                           <div className="min-w-0 space-y-1.5 flex-1">
                             <div className="flex flex-wrap items-center gap-2 text-xs theme-muted">
@@ -1083,6 +1139,16 @@ export const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
                               {slotStatus === 'upcoming' && isViewingToday && (
                                 <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-medium rounded-md theme-inset border theme-muted">
                                   Upcoming
+                                </span>
+                              )}
+
+                              {isFutureSlot && (
+                                <span
+                                  title={lockTooltip}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-md theme-inset border border-amber-500/35 text-amber-700 dark:text-amber-300"
+                                >
+                                  <Lock className="w-3 h-3 shrink-0" />
+                                  <span>{scheduledAtLabel}</span>
                                 </span>
                               )}
 
@@ -1121,12 +1187,33 @@ export const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
                             )}
 
                             <div className="pt-1 flex flex-wrap items-center gap-2">
+                              {isFutureSlot && (
+                                <span
+                                  title={lockTooltip}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onNotifyFutureSlotBlocked(block, selectedDate);
+                                  }}
+                                  className="inline-flex"
+                                >
+                                  <button
+                                    type="button"
+                                    disabled
+                                    aria-disabled="true"
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold theme-inset border theme-border theme-muted rounded-md opacity-60 cursor-not-allowed whitespace-nowrap"
+                                  >
+                                    <Lock className="w-3 h-3 shrink-0" />
+                                    <span>Start Locked Until {formatTime12h(block.startMinutes)}</span>
+                                  </button>
+                                </span>
+                              )}
+
                               {isMissed && (
                                 <button
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    onStartBlockTimer(block);
+                                    onStartBlockTimer(block, selectedDate);
                                   }}
                                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold theme-inset border border-accent text-accent rounded-md hover:bg-accent-soft transition-colors whitespace-nowrap"
                                 >
@@ -1311,8 +1398,10 @@ export const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
                 </h2>
                 <p className="text-xs theme-muted truncate">
                   {activeBlock
-                    ? `${activeBlock.subjectName} · ${formatTime12h(activeBlock.startMinutes)} – ${formatTime12h(activeBlock.endMinutes)}`
-                    : 'Click any subject card to begin'}
+                    ? `${activeTimerDateIso !== selectedDate ? `${formatShortDateLabel(activeTimerDateIso)} · ` : ''}${activeBlock.subjectName} · ${formatTime12h(activeBlock.startMinutes)} – ${formatTime12h(activeBlock.endMinutes)}`
+                    : isViewingFutureDate
+                      ? `Scheduled for ${shortSelectedDate} — Locked until scheduled time`
+                      : 'Click any subject card to begin'}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -1430,26 +1519,44 @@ export const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
               ) : (
                 <>
                   <div className="flex flex-wrap items-center justify-center gap-2.5">
-                    <button
-                      type="button"
-                      disabled={!activeBlock}
-                      onClick={onToggleTimer}
-                      className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold btn-accent rounded-lg disabled:opacity-45 transition-colors"
+                    <span
+                      className="inline-flex"
+                      title={
+                        isActiveTimerFutureDate && activeBlock
+                          ? `Locked until scheduled time (${formatShortDateLabel(activeTimerDateIso)} at ${formatTime12h(activeBlock.startMinutes)})`
+                          : !activeBlock && isViewingFutureDate
+                            ? `Locked until scheduled time (${shortSelectedDate})`
+                            : undefined
+                      }
+                      onClick={() => {
+                        if (isActiveTimerFutureDate && activeBlock) {
+                          onNotifyFutureSlotBlocked(activeBlock, activeTimerDateIso);
+                        } else if (!activeBlock && isViewingFutureDate && blocks.length > 0) {
+                          onNotifyFutureSlotBlocked(blocks[0], selectedDate);
+                        }
+                      }}
                     >
-                      {timerRunning ? (
-                        <>
-                          <Pause className="w-4 h-4" />
-                          <span>Pause</span>
-                        </>
-                      ) : (
-                        <>
-                          <Play className="w-4 h-4" />
-                          <span>
-                            {timerSecondsLeft < timerTotalSeconds ? 'Resume' : 'Start'}
-                          </span>
-                        </>
-                      )}
-                    </button>
+                      <button
+                        type="button"
+                        disabled={!activeBlock || isActiveTimerFutureDate}
+                        onClick={onToggleTimer}
+                        className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold btn-accent rounded-lg disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                      >
+                        {timerRunning ? (
+                          <>
+                            <Pause className="w-4 h-4" />
+                            <span>Pause</span>
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-4 h-4" />
+                            <span>
+                              {timerSecondsLeft < timerTotalSeconds ? 'Resume' : 'Start'}
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    </span>
 
                     <button
                       type="button"

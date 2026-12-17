@@ -92,8 +92,10 @@ import {
   MIN_DATE_ISO,
   addDaysIso,
   formatCountdownHMS,
+  formatFutureSlotBlockedMessage,
   formatTime12h,
   getTodayClampedIso,
+  isFutureDateIso,
 } from './utils/calendar2026_2027';
 import {
   startAlarmLoop,
@@ -218,6 +220,29 @@ function hydrateTimerSnapshotFromParsed(
   parsed: Partial<PersistedTimerState> | null,
 ): PersistedTimerState | null {
   if (!parsed || typeof parsed !== 'object') return null;
+  const dateIso =
+    typeof parsed.dateIso === 'string' && /^20[2-8][0-9]-[0-9]{2}-[0-9]{2}$/.test(parsed.dateIso)
+      ? parsed.dateIso
+      : getTodayClampedIso();
+
+  // Never restore or auto-start a timer attached to a future date
+  if (isFutureDateIso(dateIso)) {
+    return {
+      activeBlockId: null,
+      dateIso: getTodayClampedIso(),
+      scheduledStartMinutes: null,
+      scheduledEndMinutes: null,
+      timerTotalSeconds: 3600,
+      timerSecondsLeft: 3600,
+      timerEndTime: null,
+      timerRunning: false,
+      breakActive: false,
+      breakSecondsLeft: 300,
+      breakEndTime: null,
+      awayHiddenAt: null,
+    };
+  }
+
   const total =
     typeof parsed.timerTotalSeconds === 'number' && parsed.timerTotalSeconds > 0
       ? Math.round(parsed.timerTotalSeconds)
@@ -246,8 +271,15 @@ function hydrateTimerSnapshotFromParsed(
 
   return {
     activeBlockId: typeof parsed.activeBlockId === 'string' ? parsed.activeBlockId : null,
-    dateIso:
-      typeof parsed.dateIso === 'string' ? parsed.dateIso : getTodayClampedIso(),
+    dateIso,
+    scheduledStartMinutes:
+      typeof parsed.scheduledStartMinutes === 'number'
+        ? Math.max(0, Math.min(1440, Math.round(parsed.scheduledStartMinutes)))
+        : null,
+    scheduledEndMinutes:
+      typeof parsed.scheduledEndMinutes === 'number'
+        ? Math.max(0, Math.min(1440, Math.round(parsed.scheduledEndMinutes)))
+        : null,
     timerTotalSeconds: total,
     timerSecondsLeft: left,
     timerEndTime: left > 0 ? endTime : null,
@@ -263,6 +295,8 @@ function hydrateTimerSnapshotFromParsed(
 interface PersistedTimerState {
   activeBlockId: string | null;
   dateIso: string;
+  scheduledStartMinutes?: number | null;
+  scheduledEndMinutes?: number | null;
   timerTotalSeconds: number;
   timerSecondsLeft: number;
   timerEndTime: number | null;
@@ -530,6 +564,21 @@ export default function App() {
   const [activeBlockId, setActiveBlockId] = useState<string | null>(
     initialTimer?.activeBlockId ?? null,
   );
+  const [activeTimerDateIso, setActiveTimerDateIso] = useState<string>(
+    () => initialTimer?.dateIso ?? getTodayClampedIso(),
+  );
+  const [activeTimerScheduledRange, setActiveTimerScheduledRange] = useState<{
+    startMinutes: number;
+    endMinutes: number;
+  } | null>(() =>
+    typeof initialTimer?.scheduledStartMinutes === 'number' &&
+    typeof initialTimer?.scheduledEndMinutes === 'number'
+      ? {
+          startMinutes: initialTimer.scheduledStartMinutes,
+          endMinutes: initialTimer.scheduledEndMinutes,
+        }
+      : null,
+  );
   const [timerTotalSeconds, setTimerTotalSeconds] = useState<number>(
     initialTimer?.timerTotalSeconds ?? 3600,
   );
@@ -590,7 +639,11 @@ export default function App() {
   const awayModalShownForSwitchRef = useRef<boolean>(false);
   const exitingFullscreenExpectedRef = useRef<boolean>(false);
   const pendingFinishedOnLoadRef = useRef<{ blockId: string; dateIso: string } | null>(
-    initialTimer && initialTimer.activeBlockId && initialTimer.timerSecondsLeft === 0 && initialTimer.timerEndTime === null
+    initialTimer &&
+      initialTimer.activeBlockId &&
+      !isFutureDateIso(initialTimer.dateIso) &&
+      initialTimer.timerSecondsLeft === 0 &&
+      initialTimer.timerEndTime === null
       ? { blockId: initialTimer.activeBlockId, dateIso: initialTimer.dateIso }
       : null,
   );
@@ -599,11 +652,16 @@ export default function App() {
     throw fatalError;
   }
 
+  const toastTimeoutRef = useRef<number | null>(null);
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    window.setTimeout(() => {
+    if (toastTimeoutRef.current !== null) {
+      window.clearTimeout(toastTimeoutRef.current);
+    }
+    toastTimeoutRef.current = window.setTimeout(() => {
+      toastTimeoutRef.current = null;
       setToastMessage((curr) => (curr === msg ? null : curr));
-    }, 3000);
+    }, 3500);
   };
 
   // Apply active theme, scenic glassmorphism mode & 3D tactile depth to <html>
@@ -688,8 +746,26 @@ export default function App() {
           CADENCE_TIMER_STORAGE_KEY,
         );
         const restoredTimer = hydrateTimerSnapshotFromParsed(encTimer);
-        if (!cancelled && restoredTimer && !timerRunningRef.current && !activeBlockIdRef.current) {
+        if (
+          !cancelled &&
+          restoredTimer &&
+          restoredTimer.activeBlockId &&
+          !isFutureDateIso(restoredTimer.dateIso) &&
+          !timerRunningRef.current &&
+          !activeBlockIdRef.current
+        ) {
           setActiveBlockId(restoredTimer.activeBlockId);
+          setActiveTimerDateIso(restoredTimer.dateIso);
+          activeTimerDateIsoRef.current = restoredTimer.dateIso;
+          setActiveTimerScheduledRange(
+            typeof restoredTimer.scheduledStartMinutes === 'number' &&
+              typeof restoredTimer.scheduledEndMinutes === 'number'
+              ? {
+                  startMinutes: restoredTimer.scheduledStartMinutes,
+                  endMinutes: restoredTimer.scheduledEndMinutes,
+                }
+              : null,
+          );
           setTimerTotalSeconds(restoredTimer.timerTotalSeconds);
           setTimerSecondsLeft(restoredTimer.timerSecondsLeft);
           timerEndTimeRef.current = restoredTimer.timerEndTime;
@@ -945,6 +1021,15 @@ export default function App() {
     return DEFAULT_DAILY_SCHEDULE;
   }, [dayTemplates, selectedDate]);
 
+  // Blocks belonging specifically to the timer's owning date (strictly isolated from other dates)
+  const activeTimerBlocks: DailyScheduleBlock[] = useMemo(() => {
+    const custom = dayTemplates[activeTimerDateIso]?.blocks;
+    if (custom) return custom;
+    const userDefault = dayTemplates['default']?.blocks;
+    if (userDefault) return userDefault;
+    return DEFAULT_DAILY_SCHEDULE;
+  }, [dayTemplates, activeTimerDateIso]);
+
   const currentDailyLog = dailyLogs[selectedDate];
   const currentMockTest = mockTests[selectedDate];
   const studyStreak = useMemo(() => computeStudyStreak(dailyLogs), [dailyLogs]);
@@ -952,6 +1037,12 @@ export default function App() {
   // Refs for fresh closures in interval / visibility callbacks
   const activeBlockIdRef = useRef(activeBlockId);
   activeBlockIdRef.current = activeBlockId;
+  const activeTimerDateIsoRef = useRef(activeTimerDateIso);
+  activeTimerDateIsoRef.current = activeTimerDateIso;
+  const activeTimerScheduledRangeRef = useRef(activeTimerScheduledRange);
+  activeTimerScheduledRangeRef.current = activeTimerScheduledRange;
+  const activeTimerBlocksRef = useRef(activeTimerBlocks);
+  activeTimerBlocksRef.current = activeTimerBlocks;
   const selectedDateRef = useRef(selectedDate);
   selectedDateRef.current = selectedDate;
   const activeBlocksRef = useRef(activeBlocks);
@@ -1010,16 +1101,25 @@ export default function App() {
     overrides?: Partial<PersistedTimerState>,
     options?: { syncCloud?: boolean },
   ) => {
-    const rawDate = overrides?.dateIso ?? selectedDateRef.current;
+    const rawDate = overrides?.dateIso ?? activeTimerDateIsoRef.current;
     const safeDateIso = /^20[2-8][0-9]-[0-9]{2}-[0-9]{2}$/.test(rawDate)
       ? rawDate
       : getTodayClampedIso();
+    const resolvedRange = activeTimerScheduledRangeRef.current;
     const payload: PersistedTimerState = {
       activeBlockId:
         overrides?.activeBlockId !== undefined
           ? overrides.activeBlockId
           : activeBlockIdRef.current,
       dateIso: safeDateIso,
+      scheduledStartMinutes:
+        overrides?.scheduledStartMinutes !== undefined
+          ? overrides.scheduledStartMinutes
+          : resolvedRange?.startMinutes ?? null,
+      scheduledEndMinutes:
+        overrides?.scheduledEndMinutes !== undefined
+          ? overrides.scheduledEndMinutes
+          : resolvedRange?.endMinutes ?? null,
       timerTotalSeconds: Math.max(
         0,
         Math.min(86400, Math.round(overrides?.timerTotalSeconds ?? timerTotalSecondsRef.current)),
@@ -1062,6 +1162,8 @@ export default function App() {
       const activeTimerDoc = {
         activeBlockId: payload.activeBlockId ? payload.activeBlockId.slice(0, 64) : null,
         dateIso: payload.dateIso,
+        scheduledStartMinutes: payload.scheduledStartMinutes ?? null,
+        scheduledEndMinutes: payload.scheduledEndMinutes ?? null,
         timerTotalSeconds: payload.timerTotalSeconds,
         timerSecondsLeft: payload.timerSecondsLeft,
         timerEndTime: payload.timerEndTime,
@@ -1238,8 +1340,24 @@ export default function App() {
                   ? Math.max(0, Math.round(cloudTimer.breakSecondsLeft))
                   : 300;
 
-              if (cBlockId) {
+              if (cBlockId && !isFutureDateIso(cDateIso)) {
+                const cSchedStart =
+                  typeof cloudTimer.scheduledStartMinutes === 'number'
+                    ? Math.max(0, Math.min(1440, Math.round(cloudTimer.scheduledStartMinutes)))
+                    : null;
+                const cSchedEnd =
+                  typeof cloudTimer.scheduledEndMinutes === 'number'
+                    ? Math.max(0, Math.min(1440, Math.round(cloudTimer.scheduledEndMinutes)))
+                    : null;
                 setActiveBlockId(cBlockId);
+                setActiveTimerDateIso(cDateIso);
+                activeTimerDateIsoRef.current = cDateIso;
+                const nextRange =
+                  cSchedStart !== null && cSchedEnd !== null
+                    ? { startMinutes: cSchedStart, endMinutes: cSchedEnd }
+                    : null;
+                setActiveTimerScheduledRange(nextRange);
+                activeTimerScheduledRangeRef.current = nextRange;
                 setTimerTotalSeconds(cTotal);
                 setTimerSecondsLeft(cLeft);
                 timerEndTimeRef.current = cLeft > 0 ? cEndMs : null;
@@ -1251,6 +1369,8 @@ export default function App() {
                   {
                     activeBlockId: cBlockId,
                     dateIso: cDateIso,
+                    scheduledStartMinutes: cSchedStart,
+                    scheduledEndMinutes: cSchedEnd,
                     timerTotalSeconds: cTotal,
                     timerSecondsLeft: cLeft,
                     timerEndTime: cLeft > 0 ? cEndMs : null,
@@ -1817,6 +1937,8 @@ export default function App() {
     activeTimer?: {
       activeBlockId: string | null;
       dateIso: string;
+      scheduledStartMinutes?: number | null;
+      scheduledEndMinutes?: number | null;
       timerTotalSeconds: number;
       timerSecondsLeft: number;
       timerEndTime: number | null;
@@ -2417,16 +2539,26 @@ export default function App() {
     if (!pendingFinishedOnLoadRef.current) return;
     const pending = pendingFinishedOnLoadRef.current;
     pendingFinishedOnLoadRef.current = null;
-    const blk = activeBlocks.find((b) => b.id === pending.blockId);
+    if (isFutureDateIso(pending.dateIso)) return;
+    const blocksForPendingDate =
+      dayTemplates[pending.dateIso]?.blocks ??
+      dayTemplates['default']?.blocks ??
+      DEFAULT_DAILY_SCHEDULE;
+    const blk = blocksForPendingDate.find((b) => b.id === pending.blockId);
     if (blk) {
-      void completeBlockAndTriggerAlarm(blk, pending.dateIso, activeBlocks);
+      void completeBlockAndTriggerAlarm(blk, pending.dateIso, blocksForPendingDate);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeBlocks]);
+  }, [dayTemplates]);
 
   // Timestamp-backed Subject Countdown Interval
   useEffect(() => {
     if (!timerRunning) return;
+    if (isFutureDateIso(activeTimerDateIsoRef.current)) {
+      timerEndTimeRef.current = null;
+      setTimerRunning(false);
+      return;
+    }
     if (!timerEndTimeRef.current) {
       timerEndTimeRef.current = Date.now() + Math.max(0, timerSecondsLeftRef.current) * 1000;
       saveTimerSnapshot({ timerRunning: true, timerEndTime: timerEndTimeRef.current });
@@ -2441,8 +2573,9 @@ export default function App() {
         timerEndTimeRef.current = null;
         setTimerRunning(false);
         const finishedId = activeBlockIdRef.current;
-        const dateIso = selectedDateRef.current;
-        const blocksForDate = activeBlocksRef.current;
+        const dateIso = activeTimerDateIsoRef.current;
+        if (isFutureDateIso(dateIso)) return;
+        const blocksForDate = activeTimerBlocksRef.current;
         const finishedBlock = blocksForDate.find((b) => b.id === finishedId);
         if (finishedBlock) {
           void completeBlockAndTriggerAlarm(finishedBlock, dateIso, blocksForDate);
@@ -2474,7 +2607,7 @@ export default function App() {
         setBreakActive(false);
         saveTimerSnapshot({ breakActive: false, breakSecondsLeft: 0, breakEndTime: null });
         startBreakEndLoop(breakAlarmTuneRef.current, alarmVolumeRef.current);
-        const activeBlk = activeBlocksRef.current.find(
+        const activeBlk = activeTimerBlocksRef.current.find(
           (b) => b.id === activeBlockIdRef.current,
         );
         notifyTimerCompleted({
@@ -2581,14 +2714,16 @@ export default function App() {
         if (remaining <= 0) {
           timerEndTimeRef.current = null;
           setTimerRunning(false);
-          const finishedBlk = activeBlocksRef.current.find(
+          const ownerDateIso = activeTimerDateIsoRef.current;
+          if (isFutureDateIso(ownerDateIso)) return;
+          const finishedBlk = activeTimerBlocksRef.current.find(
             (b) => b.id === activeBlockIdRef.current,
           );
           if (finishedBlk) {
             void completeBlockAndTriggerAlarm(
               finishedBlk,
-              selectedDateRef.current,
-              activeBlocksRef.current,
+              ownerDateIso,
+              activeTimerBlocksRef.current,
             );
           }
           return;
@@ -2604,7 +2739,7 @@ export default function App() {
           if (awayMs > 10_000) {
             awayModalShownForSwitchRef.current = true;
             const subj =
-              activeBlocksRef.current.find(
+              activeTimerBlocksRef.current.find(
                 (b) => b.id === activeBlockIdRef.current,
               )?.subjectName ?? 'Study Session';
             setAwayCheckInState({
@@ -2634,7 +2769,7 @@ export default function App() {
             breakEndTime: null,
           });
           startBreakEndLoop(breakAlarmTuneRef.current, alarmVolumeRef.current);
-          const activeBlk = activeBlocksRef.current.find(
+          const activeBlk = activeTimerBlocksRef.current.find(
             (b) => b.id === activeBlockIdRef.current,
           );
           setBreakFinishedAlert({
@@ -2658,7 +2793,7 @@ export default function App() {
           saveTimerSnapshot({ awayHiddenAt: awayHiddenAtRef.current }, { syncCloud: false });
 
           if (strictFocusEnabledRef.current) {
-            void incrementDailyMetrics(selectedDateRef.current, {
+            void incrementDailyMetrics(activeTimerDateIsoRef.current, {
               addDistractionAlerts: 1,
             });
           }
@@ -2690,7 +2825,7 @@ export default function App() {
         !breakActiveRef.current &&
         !classModeRef.current?.active
       ) {
-        void incrementDailyMetrics(selectedDateRef.current, {
+        void incrementDailyMetrics(activeTimerDateIsoRef.current, {
           addDistractionAlerts: 1,
         });
         showToast('Distraction alert recorded — exited fullscreen focus mode.');
@@ -2946,6 +3081,20 @@ export default function App() {
 
   const setTimerRunningState = (shouldRun: boolean, overrideSeconds?: number) => {
     if (shouldRun) {
+      const timerDate = activeTimerDateIsoRef.current;
+      if (!activeBlockIdRef.current || isFutureDateIso(timerDate)) {
+        const blk =
+          activeTimerBlocksRef.current.find((b) => b.id === activeBlockIdRef.current) ??
+          activeBlocksRef.current.find((b) => b.id === activeBlockIdRef.current);
+        const startMins =
+          activeTimerScheduledRangeRef.current?.startMinutes ?? blk?.startMinutes ?? 0;
+        if (isFutureDateIso(timerDate)) {
+          showToast(formatFutureSlotBlockedMessage(timerDate, startMins));
+        }
+        timerEndTimeRef.current = null;
+        setTimerRunning(false);
+        return;
+      }
       const secs = Math.max(
         1,
         overrideSeconds !== undefined ? overrideSeconds : timerSecondsLeftRef.current,
@@ -2955,6 +3104,7 @@ export default function App() {
       setTimerSecondsLeft(secs);
       setTimerRunning(true);
       saveTimerSnapshot({
+        dateIso: timerDate,
         timerRunning: true,
         timerSecondsLeft: secs,
         timerEndTime: endMs,
@@ -2977,7 +3127,13 @@ export default function App() {
     }
   };
 
-  const handleStartBlockTimer = (block: DailyScheduleBlock) => {
+  const handleStartBlockTimer = (block: DailyScheduleBlock, slotDateIso?: string) => {
+    const targetDateIso = slotDateIso ?? selectedDateRef.current;
+    if (isFutureDateIso(targetDateIso)) {
+      showToast(formatFutureSlotBlockedMessage(targetDateIso, block.startMinutes));
+      return;
+    }
+
     stopAlarmLoop();
     breakEndTimeRef.current = null;
     awayHiddenAtRef.current = null;
@@ -2987,13 +3143,24 @@ export default function App() {
     const totalSecs = Math.max(60, block.timerMinutes * 60);
     const endMs = Date.now() + totalSecs * 1000;
     timerEndTimeRef.current = endMs;
+    const schedRange = {
+      startMinutes: block.startMinutes,
+      endMinutes: block.endMinutes,
+    };
+    activeBlockIdRef.current = block.id;
+    activeTimerDateIsoRef.current = targetDateIso;
+    activeTimerScheduledRangeRef.current = schedRange;
     setActiveBlockId(block.id);
+    setActiveTimerDateIso(targetDateIso);
+    setActiveTimerScheduledRange(schedRange);
     setTimerTotalSeconds(totalSecs);
     setTimerSecondsLeft(totalSecs);
     setTimerRunning(true);
     saveTimerSnapshot({
       activeBlockId: block.id,
-      dateIso: selectedDate,
+      dateIso: targetDateIso,
+      scheduledStartMinutes: block.startMinutes,
+      scheduledEndMinutes: block.endMinutes,
       timerTotalSeconds: totalSecs,
       timerSecondsLeft: totalSecs,
       timerEndTime: endMs,
@@ -3029,6 +3196,15 @@ export default function App() {
   };
 
   const handleStartBreak = () => {
+    if (!activeBlockIdRef.current || isFutureDateIso(activeTimerDateIsoRef.current)) {
+      if (isFutureDateIso(activeTimerDateIsoRef.current)) {
+        const blk = activeTimerBlocksRef.current.find((b) => b.id === activeBlockIdRef.current);
+        showToast(
+          formatFutureSlotBlockedMessage(activeTimerDateIsoRef.current, blk?.startMinutes ?? 0),
+        );
+      }
+      return;
+    }
     stopAlarmLoop();
     setTimerRunningState(false);
     exitStrictFocusLockCleanly();
@@ -3050,7 +3226,7 @@ export default function App() {
     setBreakActive(false);
     setBreakFinishedAlert(null);
     saveTimerSnapshot({ breakActive: false, breakSecondsLeft: 0, breakEndTime: null });
-    if (activeBlockId) {
+    if (activeBlockIdRef.current && !isFutureDateIso(activeTimerDateIsoRef.current)) {
       setTimerRunningState(true);
     }
   };
@@ -3127,8 +3303,11 @@ export default function App() {
     setClassMode(null);
     setClassElapsedSeconds(0);
 
+    const logDateIso = isFutureDateIso(selectedDateRef.current)
+      ? getTodayClampedIso()
+      : selectedDateRef.current;
     if (loggedMinutes > 0) {
-      await incrementDailyMetrics(selectedDateRef.current, {
+      await incrementDailyMetrics(logDateIso, {
         addClassMinutes: loggedMinutes,
       });
     }
@@ -3136,6 +3315,7 @@ export default function App() {
     if (
       currentClass.pausedSelfStudy &&
       activeBlockIdRef.current &&
+      !isFutureDateIso(activeTimerDateIsoRef.current) &&
       timerSecondsLeftRef.current > 0
     ) {
       setTimerRunningState(true);
@@ -3167,12 +3347,18 @@ export default function App() {
   };
 
   const handleCompleteActiveBlockNow = async () => {
-    const active = activeBlocks.find((b) => b.id === activeBlockId);
+    const ownerDateIso = activeTimerDateIsoRef.current;
+    const blocksForOwnerDate = activeTimerBlocksRef.current;
+    const active = blocksForOwnerDate.find((b) => b.id === activeBlockIdRef.current);
     if (!active) return;
+    if (isFutureDateIso(ownerDateIso)) {
+      showToast(formatFutureSlotBlockedMessage(ownerDateIso, active.startMinutes));
+      return;
+    }
     setTimerRunning(false);
     setBreakActive(false);
     setTimerSecondsLeft(0);
-    await completeBlockAndTriggerAlarm(active, selectedDate, activeBlocks);
+    await completeBlockAndTriggerAlarm(active, ownerDateIso, blocksForOwnerDate);
   };
 
   // --- Flexible Catch-Up / Missed Slot Time Logger ---
@@ -5039,20 +5225,37 @@ export default function App() {
 
     await saveDayTemplate(targetKey, nextBlocks);
 
-    if (activeBlockId === savedBlock.id && !timerRunning) {
+    if (
+      activeBlockId === savedBlock.id &&
+      (scope === 'default' || activeTimerDateIso === selectedDate) &&
+      !timerRunning
+    ) {
       const secs = savedBlock.timerMinutes * 60;
+      const nextRange = {
+        startMinutes: savedBlock.startMinutes,
+        endMinutes: savedBlock.endMinutes,
+      };
+      setActiveTimerScheduledRange(nextRange);
+      activeTimerScheduledRangeRef.current = nextRange;
       setTimerTotalSeconds(secs);
       setTimerSecondsLeft(secs);
+      saveTimerSnapshot({
+        scheduledStartMinutes: savedBlock.startMinutes,
+        scheduledEndMinutes: savedBlock.endMinutes,
+        timerTotalSeconds: secs,
+        timerSecondsLeft: secs,
+      });
     }
   };
 
   const handleDeleteBlock = async (blockId: string) => {
     const nextBlocks = activeBlocks.filter((b) => b.id !== blockId);
     await saveDayTemplate(selectedDate, nextBlocks);
-    if (activeBlockId === blockId) {
+    if (activeBlockId === blockId && activeTimerDateIso === selectedDate) {
       setTimerRunning(false);
       setBreakActive(false);
       setActiveBlockId(null);
+      setActiveTimerScheduledRange(null);
     }
   };
 
@@ -5220,13 +5423,21 @@ export default function App() {
     awayHiddenAtRef.current = null;
     exitStrictFocusLockCleanly();
     setAwayCheckInState(null);
+    const nextDate = selectedDate < MAX_DATE_ISO ? addDaysIso(selectedDate, 1) : selectedDate;
     setTimerRunning(false);
     setBreakActive(false);
     setActiveBlockId(null);
+    setActiveTimerDateIso(getTodayClampedIso());
+    activeTimerDateIsoRef.current = getTodayClampedIso();
+    setActiveTimerScheduledRange(null);
+    activeTimerScheduledRangeRef.current = null;
     setTimerTotalSeconds(3600);
     setTimerSecondsLeft(3600);
     saveTimerSnapshot({
       activeBlockId: null,
+      dateIso: getTodayClampedIso(),
+      scheduledStartMinutes: null,
+      scheduledEndMinutes: null,
       timerRunning: false,
       timerTotalSeconds: 3600,
       timerSecondsLeft: 3600,
@@ -5236,7 +5447,7 @@ export default function App() {
       awayHiddenAt: null,
     });
     if (selectedDate < MAX_DATE_ISO) {
-      setSelectedDate(addDaysIso(selectedDate, 1));
+      setSelectedDate(nextDate);
     }
   };
 
@@ -5790,7 +6001,7 @@ export default function App() {
     }
   };
 
-  const activeBlockObj = activeBlocks.find((b) => b.id === activeBlockId) ?? null;
+  const activeBlockObj = activeTimerBlocks.find((b) => b.id === activeBlockId) ?? null;
   const activeBlockTitle = activeBlockObj?.subjectName ?? null;
   const effective3D =
     enable3DDepth || appTheme === '3d-tactile-glass' || isScenicThemeId(appTheme);
@@ -5969,6 +6180,7 @@ export default function App() {
             onSignIn={() => void handleSignIn()}
             onSignOut={() => void handleSignOut()}
             selectedDate={selectedDate}
+            activeTimerDateIso={activeTimerDateIso}
             activeBlockTitle={activeBlockTitle}
             timerSecondsLeft={timerSecondsLeft}
             timerTotalSeconds={timerTotalSeconds}
@@ -6015,6 +6227,8 @@ export default function App() {
                 onSaveMockTest={handleSaveMockTest}
                 onOpenMockHistoryTab={() => setActiveTab('mocks')}
                 activeBlockId={activeBlockId}
+                activeTimerDateIso={activeTimerDateIso}
+                activeTimerBlock={activeBlockObj}
                 timerSecondsLeft={timerSecondsLeft}
                 timerTotalSeconds={timerTotalSeconds}
                 timerRunning={timerRunning}
@@ -6023,6 +6237,9 @@ export default function App() {
                 onStartBreak={handleStartBreak}
                 onEndBreakAndResume={handleEndBreakAndResume}
                 onStartBlockTimer={handleStartBlockTimer}
+                onNotifyFutureSlotBlocked={(blk, dateIso) =>
+                  showToast(formatFutureSlotBlockedMessage(dateIso, blk.startMinutes))
+                }
                 onToggleTimer={() => setTimerRunningState(!timerRunning)}
                 onResetTimer={handleResetTimer}
                 onToggleBlockComplete={(b) => void handleToggleBlockComplete(b)}
@@ -6179,7 +6396,8 @@ export default function App() {
       {toastMessage && (
         <div
           role="status"
-          className="fixed bottom-4 right-4 z-50 theme-surface border border-accent px-4 py-2.5 rounded-lg shadow-lg text-xs font-semibold theme-text"
+          aria-live="polite"
+          className="fixed bottom-4 left-4 sm:left-auto right-4 z-50 max-w-md theme-surface border border-accent px-4 py-2.5 rounded-lg shadow-lg text-xs font-semibold theme-text"
         >
           {toastMessage}
         </div>

@@ -16,6 +16,8 @@ import { PWAInstallButton } from './PWAInstallButton';
 import {
   formatCountdownHMS,
   formatDateHuman,
+  formatShortDateLabel,
+  isFutureDateIso,
   isSundayIso,
 } from '../utils/calendar2026_2027';
 
@@ -25,6 +27,7 @@ interface SidebarProps {
   onSignIn: () => void;
   onSignOut: () => void;
   selectedDate: string;
+  activeTimerDateIso?: string;
   activeBlockTitle: string | null;
   timerSecondsLeft: number;
   timerTotalSeconds: number;
@@ -46,6 +49,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSignIn,
   onSignOut,
   selectedDate,
+  activeTimerDateIso,
   activeBlockTitle,
   timerSecondsLeft,
   timerTotalSeconds,
@@ -67,6 +71,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = ringCircumference * (1 - progressRatio);
   const isSunday = isSundayIso(selectedDate);
+  const isViewingFutureDate = isFutureDateIso(selectedDate);
+  const isTimerFutureLocked = Boolean(
+    activeTimerDateIso && isFutureDateIso(activeTimerDateIso),
+  );
 
   const loggedEntries = Object.values(dailyLogs);
   const totalLoggedHours =
@@ -106,7 +114,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   ? 'Running'
                   : activeBlockTitle
                     ? 'Paused'
-                    : 'Ready'}
+                    : isViewingFutureDate
+                      ? 'Locked'
+                      : 'Ready'}
             </span>
           </div>
 
@@ -151,16 +161,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <p className="text-xs font-medium theme-text truncate">
               {breakActive
                 ? `Paused: ${activeBlockTitle || 'Session'}`
-                : activeBlockTitle || 'Click any subject card to start'}
+                : activeBlockTitle
+                  ? activeTimerDateIso && activeTimerDateIso !== selectedDate
+                    ? `${formatShortDateLabel(activeTimerDateIso)} · ${activeBlockTitle}`
+                    : activeBlockTitle
+                  : isViewingFutureDate
+                    ? 'Locked until scheduled date'
+                    : 'Click any subject card to start'}
             </p>
 
             {!breakActive && (
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  disabled={!activeBlockTitle}
+                  disabled={!activeBlockTitle || isTimerFutureLocked}
                   onClick={onToggleTimer}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium btn-accent rounded-md disabled:opacity-45 transition-colors whitespace-nowrap"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium btn-accent rounded-md disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
                 >
                   {timerRunning ? (
                     <>
@@ -317,6 +333,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           </div>
         )}
+        <p className="mt-3 pt-2.5 border-t theme-border text-[11px] theme-muted leading-snug">
+          <span className="font-semibold theme-text">About:</span> PrepSchedule &mdash; Developed by Nitesh Mavai
+        </p>
       </div>
     </aside>
   );

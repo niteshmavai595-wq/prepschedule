@@ -85,7 +85,7 @@ export const SplashScreen: React.FC = () => {
         </h1>
       </div>
 
-      <p className="font-sans text-xs sm:text-sm font-medium tracking-wide text-slate-600 text-center select-none">
+      <p className="font-sans text-xs sm:text-sm font-medium tracking-wide text-slate-500 text-center select-none">
         Developed by{' '}
         <span className="font-bold tracking-wider text-[#2e1065]">
           NITESH MAVAI

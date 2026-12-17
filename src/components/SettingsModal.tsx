@@ -11,6 +11,7 @@ import {
   Coffee,
   Download,
   FileSpreadsheet,
+  Info,
   LogIn,
   LogOut,
   Moon,
@@ -1189,6 +1190,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   )}
                 </div>
               </div>
+
+              {/* App Info / About Row */}
+              <div className="theme-inset border rounded-xl px-4 py-3 flex items-center gap-2.5">
+                <Info className="w-4 h-4 text-accent shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider theme-muted leading-none">
+                    App Info &middot; About
+                  </p>
+                  <p className="text-xs font-medium theme-text mt-1">
+                    PrepSchedule &mdash; Developed by Nitesh Mavai
+                  </p>
+                </div>
+              </div>
             </div>
           )}
         </div>
@@ -1196,7 +1210,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* Footer */}
         <div className="px-5 py-3 border-t theme-border theme-inset flex items-center justify-between gap-3 shrink-0">
           <span className="text-[11px] theme-muted">
-            PREPSCHEDULE &middot; Developed by <strong className="theme-text">NITESH MAVAI</strong> &middot; {user ? 'Cloud synced' : 'Local preview'}
+            <strong className="theme-text">PrepSchedule</strong> &mdash; Developed by Nitesh Mavai &middot; {user ? 'Cloud synced' : 'Local preview'}
           </span>
           <button
             type="button"
